@@ -1,5 +1,16 @@
 /* CityVision AI – Smart City Traffic Command Center Controller */
 
+const API_BASE = (
+    typeof window !== "undefined" && window.CITYVISION_API_BASE
+        ? String(window.CITYVISION_API_BASE)
+        : ""
+).replace(/\/+$/, "");
+
+function apiUrl(path) {
+    if (!API_BASE) return path;
+    return `${API_BASE}${path.startsWith("/") ? path : `/${path}`}`;
+}
+
 const CAMERA_IDS = ["CAM-01", "CAM-02", "CAM-03"];
 const CAMERA_SHORT_NAMES = {
     "CAM-01": "MG Road",
@@ -245,7 +256,11 @@ function initVideoFeeds() {
         const wrap = document.getElementById(`video-wrap-${camId}`);
         if (!img || !wrap) return;
 
-        const baseSrc = img.getAttribute("src") || `/video_feed/${camId}`;
+        const streamPath = `/video_feed/${camId}`;
+        const baseSrc = API_BASE ? apiUrl(streamPath) : (img.getAttribute("src") || streamPath);
+        if (API_BASE && img.getAttribute("src") !== baseSrc) {
+            img.src = baseSrc;
+        }
         if (img.complete && img.naturalWidth > 0) {
             wrap.classList.add("is-loaded");
         }
@@ -469,9 +484,10 @@ function highlightActiveConditionButtons(cameraId, activeCond) {
 
 async function fetchJsonSafe(url, options) {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 3500);
+    const timer = setTimeout(() => controller.abort(), 8000);
+    const targetUrl = url.startsWith("/") ? apiUrl(url) : url;
     try {
-        const resp = await fetch(url, { ...options, signal: controller.signal });
+        const resp = await fetch(targetUrl, { ...options, signal: controller.signal });
         if (!resp.ok) {
             throw new Error(`HTTP ${resp.status}`);
         }
@@ -1007,7 +1023,7 @@ async function performVehicleSearch(rawInput) {
     setSearchFeedback("");
     setSearchLoading(true);
     try {
-        const resp = await fetch(`/api/vehicle/search?plate=${encodeURIComponent(normalized)}`);
+        const resp = await fetch(apiUrl(`/api/vehicle/search?plate=${encodeURIComponent(normalized)}`));
         const data = await resp.json();
         if (!resp.ok) {
             setSearchFeedback(data.error || `Search failed (HTTP ${resp.status})`, "error");
@@ -1033,7 +1049,7 @@ async function performReportMissing(rawInput) {
     }
 
     try {
-        const resp = await fetch("/api/vehicle/report-missing", {
+        const resp = await fetch(apiUrl("/api/vehicle/report-missing"), {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ plate: normalized }),

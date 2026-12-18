@@ -1,0 +1,939 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>CityVision AI – Smart City Traffic Command Center</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="./css/style.css">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+</head>
+<body>
+    <!-- Subtle Ambient Command Grid -->
+    <div class="command-backdrop-grid" aria-hidden="true"></div>
+
+    <div class="app-shell" id="app-shell">
+        <!-- Mobile Sidebar Backdrop -->
+        <div id="sidebar-backdrop" class="sidebar-backdrop hidden" aria-hidden="true"></div>
+
+        <!-- Collapsible Left Sidebar -->
+        <aside class="sidebar" id="sidebar" aria-label="Primary Navigation">
+            <div class="sidebar-brand">
+                <div class="brand-logo" aria-hidden="true">
+                    <svg viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg">
+                        <rect x="2" y="2" width="32" height="32" rx="9" fill="url(#cvLogoGrad)" fill-opacity="0.18" stroke="url(#cvLogoGrad)" stroke-width="1.5"/>
+                        <path d="M9.5 18.5C9.5 13.8056 13.3056 10 18 10C22.6944 10 26.5 13.8056 26.5 18.5" stroke="#22D3EE" stroke-width="2" stroke-linecap="round"/>
+                        <circle cx="18" cy="18.5" r="3.4" fill="#3B82F6" stroke="#E0F2FE" stroke-width="1.2"/>
+                        <path d="M11.5 25H24.5" stroke="#A855F7" stroke-width="2" stroke-linecap="round"/>
+                        <circle cx="27" cy="9" r="2" fill="#10B981"/>
+                        <defs>
+                            <linearGradient id="cvLogoGrad" x1="2" y1="2" x2="34" y2="34" gradientUnits="userSpaceOnUse">
+                                <stop stop-color="#22D3EE"/>
+                                <stop offset="0.5" stop-color="#3B82F6"/>
+                                <stop offset="1" stop-color="#A855F7"/>
+                            </linearGradient>
+                        </defs>
+                    </svg>
+                </div>
+                <div class="brand-text">
+                    <span class="brand-name">CityVision AI</span>
+                    <span class="brand-tag">Traffic Command</span>
+                </div>
+                <button
+                    type="button"
+                    id="sidebar-collapse-btn"
+                    class="sidebar-toggle-btn"
+                    title="Toggle sidebar"
+                    aria-label="Collapse or expand sidebar"
+                    aria-expanded="true"
+                >
+                    <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M12.5 5L7.5 10L12.5 15"/>
+                    </svg>
+                </button>
+            </div>
+
+            <div class="sidebar-nav-section-label">COMMAND MODULES</div>
+
+            <nav class="sidebar-nav">
+                <a href="#section-overview" class="nav-item active" data-nav-target="section-overview" title="Overview">
+                    <span class="nav-icon" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                            <rect x="3" y="3" width="7" height="7" rx="1.5"/>
+                            <rect x="14" y="3" width="7" height="7" rx="1.5"/>
+                            <rect x="3" y="14" width="7" height="7" rx="1.5"/>
+                            <rect x="14" y="14" width="7" height="7" rx="1.5"/>
+                        </svg>
+                    </span>
+                    <span class="nav-label">Overview</span>
+                </a>
+                <a href="#section-cameras" class="nav-item" data-nav-target="section-cameras" title="Live Camera Monitoring">
+                    <span class="nav-icon" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14v-4z"/>
+                            <rect x="3" y="6" width="12" height="12" rx="2"/>
+                        </svg>
+                    </span>
+                    <span class="nav-label">Live Camera Monitoring</span>
+                </a>
+                <a href="#section-analytics" class="nav-item" data-nav-target="section-analytics" title="Traffic Analytics">
+                    <span class="nav-icon" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M3 3v18h18"/>
+                            <path d="M7 14l4-4 4 3 5-6"/>
+                        </svg>
+                    </span>
+                    <span class="nav-label">Traffic Analytics</span>
+                </a>
+                <a href="#vehicle-search-section" class="nav-item" data-nav-target="vehicle-search-section" title="Vehicle Search &amp; History">
+                    <span class="nav-icon" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                            <circle cx="11" cy="11" r="7"/>
+                            <path d="M21 21l-4.35-4.35"/>
+                        </svg>
+                    </span>
+                    <span class="nav-label">Vehicle Search &amp; History</span>
+                </a>
+                <a href="#section-anpr" class="nav-item" data-nav-target="section-anpr" title="ANPR Detections">
+                    <span class="nav-icon" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                            <rect x="3" y="6" width="18" height="12" rx="2"/>
+                            <path d="M7 12h4M14 12h3"/>
+                        </svg>
+                    </span>
+                    <span class="nav-label">ANPR Detections</span>
+                </a>
+                <a href="#section-system-status" class="nav-item" data-nav-target="section-system-status" title="System Status">
+                    <span class="nav-icon" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                            <rect x="2" y="3" width="20" height="7" rx="1.5"/>
+                            <rect x="2" y="14" width="20" height="7" rx="1.5"/>
+                            <circle cx="6" cy="6.5" r="1"/>
+                            <circle cx="6" cy="17.5" r="1"/>
+                        </svg>
+                    </span>
+                    <span class="nav-label">System Status</span>
+                </a>
+            </nav>
+
+            <div class="sidebar-footer">
+                <div class="sidebar-sim-card">
+                    <div class="sim-indicator-row">
+                        <span class="pulse-dot pulse-cyan"></span>
+                        <span class="sim-label">SYNTHETIC SIMULATION</span>
+                    </div>
+                    <p class="sim-note">OpenCV tracking, density analytics, SQLite history &amp; ANPR test pipeline</p>
+                </div>
+            </div>
+        </aside>
+
+        <!-- Main Workspace -->
+        <div class="workspace">
+            <!-- Top Command Bar -->
+            <header class="topbar">
+                <div class="topbar-left">
+                    <button type="button" id="mobile-menu-btn" class="mobile-menu-btn" aria-label="Open navigation menu">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                            <line x1="3" y1="6" x2="21" y2="6"/>
+                            <line x1="3" y1="12" x2="21" y2="12"/>
+                            <line x1="3" y1="18" x2="21" y2="18"/>
+                        </svg>
+                    </button>
+                    <div class="topbar-title-wrap">
+                        <span class="topbar-eyebrow">CITYVISION AI · URBAN TELEMETRY GRID</span>
+                        <h1 class="topbar-title">SMART CITY TRAFFIC COMMAND CENTER</h1>
+                    </div>
+                </div>
+
+                <div class="topbar-right">
+                    <div id="live-monitoring-pill" class="live-monitoring-pill" title="Real-time telemetry stream (1.5s poll)">
+                        <span class="pulse-dot pulse-green"></span>
+                        <span>LIVE MONITORING</span>
+                    </div>
+
+                    <div class="topbar-clock" id="topbar-clock" aria-label="Current date and time">
+                        <span class="clock-date" id="clock-date">--</span>
+                        <span class="clock-time" id="clock-time">--:--:--</span>
+                    </div>
+
+                    <span id="api-status-badge" class="badge badge-live">CONNECTING...</span>
+
+                    <div class="operator-pill" title="CityVision AI Command Node">
+                        <div class="operator-avatar" aria-hidden="true">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                                <path d="M12 2L4 5v6.09c0 5.05 3.41 9.76 8 10.91 4.59-1.15 8-5.86 8-10.91V5l-8-3z"/>
+                                <path d="M9 12l2 2 4-4"/>
+                            </svg>
+                        </div>
+                        <div class="operator-meta">
+                            <span class="operator-name">CityVision Ops</span>
+                            <span class="operator-role">Command Node #01</span>
+                        </div>
+                    </div>
+                </div>
+            </header>
+
+            <main class="container">
+                <!-- 1. Overview Section -->
+                <section id="section-overview" class="overview-section" aria-label="Overview and Key Performance Indicators">
+                    <div class="overview-header glass-panel">
+                        <div class="overview-copy">
+                            <div class="overview-badges">
+                                <span class="badge badge-sim">SYNTHETIC SIMULATION</span>
+                                <span class="badge badge-cyan">MULTI-CORRIDOR TELEMETRY</span>
+                                <span class="badge badge-purple">ANPR SURVEILLANCE</span>
+                            </div>
+                            <h2>Intelligent Urban Traffic Monitoring</h2>
+                            <p>Real-time vehicle detection, traffic analytics and ANPR surveillance.</p>
+                        </div>
+
+                        <div class="overview-controls">
+                            <div class="overview-ctrl-head">
+                                <span class="overview-ctrl-label">Global Traffic Simulation Control</span>
+                                <span class="ctrl-hint">All 3 Junctions</span>
+                            </div>
+                            <div class="control-group global-controls">
+                                
+                                <button type="button" class="btn-cond" data-camera="ALL" data-condition="LOW">LOW</button>
+                                
+                                <button type="button" class="btn-cond" data-camera="ALL" data-condition="MODERATE">MODERATE</button>
+                                
+                                <button type="button" class="btn-cond" data-camera="ALL" data-condition="HEAVY">HEAVY</button>
+                                
+                            </div>
+                            <span id="control-feedback" class="ctrl-feedback">Adjust simulated traffic density across all 3 corridors</span>
+                        </div>
+                    </div>
+
+                    <!-- KPI Cards -->
+                    <div class="kpi-grid">
+                        <article class="kpi-card kpi-cyan">
+                            <div class="kpi-top">
+                                <span class="kpi-label">Active Vehicles</span>
+                                <span class="kpi-icon kpi-icon-cyan" aria-hidden="true">
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                                        <path d="M5 17h14M6 17l1.5-5h9L18 17M7.5 12L9 7.5h6l1.5 4.5"/>
+                                        <circle cx="7.5" cy="17.5" r="1.5"/>
+                                        <circle cx="16.5" cy="17.5" r="1.5"/>
+                                    </svg>
+                                </span>
+                            </div>
+                            <strong id="kpi-current-total" class="kpi-value">--</strong>
+                            <span id="kpi-cam-breakdown" class="kpi-meta">Live OpenCV tracked across corridors</span>
+                        </article>
+
+                        <article class="kpi-card kpi-purple">
+                            <div class="kpi-top">
+                                <span class="kpi-label">Total Vehicles Tracked</span>
+                                <span class="kpi-icon kpi-icon-purple" aria-hidden="true">
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                                        <path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4"/>
+                                        <circle cx="12" cy="12" r="4"/>
+                                    </svg>
+                                </span>
+                            </div>
+                            <strong id="kpi-cumulative-total" class="kpi-value">--</strong>
+                            <span class="kpi-meta">Cumulative unique vehicles by TRACK-ID</span>
+                        </article>
+
+                        <article class="kpi-card kpi-green">
+                            <div class="kpi-top">
+                                <span class="kpi-label">Active Cameras</span>
+                                <span class="kpi-icon kpi-icon-green" aria-hidden="true">
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                                        <path d="M23 7l-7 5 7 5V7z"/>
+                                        <rect x="1" y="5" width="15" height="14" rx="2"/>
+                                    </svg>
+                                </span>
+                            </div>
+                            <strong id="kpi-active-cameras" class="kpi-value">3 / 3</strong>
+                            <span id="kpi-cameras-meta" class="kpi-meta">All MJPEG surveillance feeds online</span>
+                        </article>
+                    </div>
+                </section>
+
+                <!-- 2. Live Camera Monitoring Section -->
+                <section id="section-cameras" class="command-section" aria-label="Live Camera Monitoring">
+                    <div class="section-heading">
+                        <div>
+                            <h3>Live Camera Monitoring</h3>
+                            <p>Real-time OpenCV vehicle detection, centroid tracking &amp; multi-corridor MJPEG surveillance</p>
+                        </div>
+                        <div class="section-heading-meta">
+                            <span class="badge badge-live">3 STREAMS ACTIVE</span>
+                        </div>
+                    </div>
+
+                    <div class="camera-grid">
+                        
+                        <article class="camera-card" id="card-CAM-01">
+                            <div class="camera-header">
+                                <div class="camera-title-block">
+                                    <div class="camera-id-row">
+                                        <span class="cam-code">CAM-01</span>
+                                        <span class="live-feed-pill">
+                                            <span class="pulse-dot pulse-green"></span>
+                                            LIVE
+                                        </span>
+                                    </div>
+                                    <h4>MG Road Junction</h4>
+                                    <span class="camera-loc">Central Business District</span>
+                                </div>
+
+                                <div class="camera-header-badges">
+                                    <span id="congestion-CAM-01" class="density-pill density-low">--</span>
+                                    <button
+                                        type="button"
+                                        class="btn-icon btn-fullscreen"
+                                        data-fullscreen-target="card-CAM-01"
+                                        title="Toggle full-screen view for CAM-01"
+                                        aria-label="Toggle full-screen view for CAM-01"
+                                    >
+                                        <svg class="icon-expand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                            <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/>
+                                        </svg>
+                                        <svg class="icon-compress hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                            <path d="M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7"/>
+                                        </svg>
+                                    </button>
+                                </div>
+                            </div>
+
+                            <div class="video-wrapper" id="video-wrap-CAM-01">
+                                <div class="video-skeleton" id="skeleton-CAM-01" aria-hidden="true">
+                                    <span class="spinner-dot"></span>
+                                    <span>Connecting CAM-01 MJPEG stream...</span>
+                                </div>
+                                <img
+                                    id="feed-CAM-01"
+                                    src="https://city-vision-ai.onrender.com/video_feed/CAM-01"
+                                    alt="Live synthetic camera feed for CAM-01"
+                                    data-cam-id="CAM-01"
+                                >
+                                <div class="hud-reticle" aria-hidden="true">
+                                    <span class="hud-corner hud-tl"></span>
+                                    <span class="hud-corner hud-tr"></span>
+                                    <span class="hud-corner hud-bl"></span>
+                                    <span class="hud-corner hud-br"></span>
+                                </div>
+                                <div class="video-overlay-top">
+                                    <span class="overlay-chip">CAM-01 · 800×450</span>
+                                    <span class="overlay-chip overlay-chip-live">● REC · 15 FPS</span>
+                                </div>
+                                <div class="video-overlay-bottom">
+                                    <span class="overlay-chip overlay-chip-subtle">ROI TRACKER ACTIVE</span>
+                                    <span class="overlay-chip overlay-chip-subtle" id="overlay-count-CAM-01">-- VEHICLES</span>
+                                </div>
+                            </div>
+
+                            <div class="camera-metrics">
+                                <div class="metric-item">
+                                    <span>Active Vehicles</span>
+                                    <strong id="active-CAM-01">--</strong>
+                                </div>
+                                <div class="metric-item">
+                                    <span>Unique Tracked</span>
+                                    <strong id="unique-CAM-01">--</strong>
+                                </div>
+                                <div class="metric-item">
+                                    <span>Occupancy</span>
+                                    <strong id="occ-CAM-01">--%</strong>
+                                </div>
+                                <div class="metric-item">
+                                    <span>Density Score</span>
+                                    <strong id="score-CAM-01">--</strong>
+                                </div>
+                            </div>
+
+                            <div class="camera-controls">
+                                <span class="ctrl-label">Traffic Condition: <strong id="sim-cond-CAM-01">--</strong></span>
+                                <div class="control-group">
+                                    
+                                    <button type="button" class="btn-cond btn-sm" data-camera="CAM-01" data-condition="LOW">LOW</button>
+                                    
+                                    <button type="button" class="btn-cond btn-sm" data-camera="CAM-01" data-condition="MODERATE">MODERATE</button>
+                                    
+                                    <button type="button" class="btn-cond btn-sm" data-camera="CAM-01" data-condition="HEAVY">HEAVY</button>
+                                    
+                                </div>
+                            </div>
+                        </article>
+                        
+                        <article class="camera-card" id="card-CAM-02">
+                            <div class="camera-header">
+                                <div class="camera-title-block">
+                                    <div class="camera-id-row">
+                                        <span class="cam-code">CAM-02</span>
+                                        <span class="live-feed-pill">
+                                            <span class="pulse-dot pulse-green"></span>
+                                            LIVE
+                                        </span>
+                                    </div>
+                                    <h4>Silk Board Flyover</h4>
+                                    <span class="camera-loc">South Ring Corridor</span>
+                                </div>
+
+                                <div class="camera-header-badges">
+                                    <span id="congestion-CAM-02" class="density-pill density-low">--</span>
+                                    <button
+                                        type="button"
+                                        class="btn-icon btn-fullscreen"
+                                        data-fullscreen-target="card-CAM-02"
+                                        title="Toggle full-screen view for CAM-02"
+                                        aria-label="Toggle full-screen view for CAM-02"
+                                    >
+                                        <svg class="icon-expand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                            <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/>
+                                        </svg>
+                                        <svg class="icon-compress hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                            <path d="M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7"/>
+                                        </svg>
+                                    </button>
+                                </div>
+                            </div>
+
+                            <div class="video-wrapper" id="video-wrap-CAM-02">
+                                <div class="video-skeleton" id="skeleton-CAM-02" aria-hidden="true">
+                                    <span class="spinner-dot"></span>
+                                    <span>Connecting CAM-02 MJPEG stream...</span>
+                                </div>
+                                <img
+                                    id="feed-CAM-02"
+                                    src="https://city-vision-ai.onrender.com/video_feed/CAM-02"
+                                    alt="Live synthetic camera feed for CAM-02"
+                                    data-cam-id="CAM-02"
+                                >
+                                <div class="hud-reticle" aria-hidden="true">
+                                    <span class="hud-corner hud-tl"></span>
+                                    <span class="hud-corner hud-tr"></span>
+                                    <span class="hud-corner hud-bl"></span>
+                                    <span class="hud-corner hud-br"></span>
+                                </div>
+                                <div class="video-overlay-top">
+                                    <span class="overlay-chip">CAM-02 · 800×450</span>
+                                    <span class="overlay-chip overlay-chip-live">● REC · 15 FPS</span>
+                                </div>
+                                <div class="video-overlay-bottom">
+                                    <span class="overlay-chip overlay-chip-subtle">ROI TRACKER ACTIVE</span>
+                                    <span class="overlay-chip overlay-chip-subtle" id="overlay-count-CAM-02">-- VEHICLES</span>
+                                </div>
+                            </div>
+
+                            <div class="camera-metrics">
+                                <div class="metric-item">
+                                    <span>Active Vehicles</span>
+                                    <strong id="active-CAM-02">--</strong>
+                                </div>
+                                <div class="metric-item">
+                                    <span>Unique Tracked</span>
+                                    <strong id="unique-CAM-02">--</strong>
+                                </div>
+                                <div class="metric-item">
+                                    <span>Occupancy</span>
+                                    <strong id="occ-CAM-02">--%</strong>
+                                </div>
+                                <div class="metric-item">
+                                    <span>Density Score</span>
+                                    <strong id="score-CAM-02">--</strong>
+                                </div>
+                            </div>
+
+                            <div class="camera-controls">
+                                <span class="ctrl-label">Traffic Condition: <strong id="sim-cond-CAM-02">--</strong></span>
+                                <div class="control-group">
+                                    
+                                    <button type="button" class="btn-cond btn-sm" data-camera="CAM-02" data-condition="LOW">LOW</button>
+                                    
+                                    <button type="button" class="btn-cond btn-sm" data-camera="CAM-02" data-condition="MODERATE">MODERATE</button>
+                                    
+                                    <button type="button" class="btn-cond btn-sm" data-camera="CAM-02" data-condition="HEAVY">HEAVY</button>
+                                    
+                                </div>
+                            </div>
+                        </article>
+                        
+                        <article class="camera-card" id="card-CAM-03">
+                            <div class="camera-header">
+                                <div class="camera-title-block">
+                                    <div class="camera-id-row">
+                                        <span class="cam-code">CAM-03</span>
+                                        <span class="live-feed-pill">
+                                            <span class="pulse-dot pulse-green"></span>
+                                            LIVE
+                                        </span>
+                                    </div>
+                                    <h4>Indiranagar 100ft Road</h4>
+                                    <span class="camera-loc">East Metro Crossing</span>
+                                </div>
+
+                                <div class="camera-header-badges">
+                                    <span id="congestion-CAM-03" class="density-pill density-low">--</span>
+                                    <button
+                                        type="button"
+                                        class="btn-icon btn-fullscreen"
+                                        data-fullscreen-target="card-CAM-03"
+                                        title="Toggle full-screen view for CAM-03"
+                                        aria-label="Toggle full-screen view for CAM-03"
+                                    >
+                                        <svg class="icon-expand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                            <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/>
+                                        </svg>
+                                        <svg class="icon-compress hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                            <path d="M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7"/>
+                                        </svg>
+                                    </button>
+                                </div>
+                            </div>
+
+                            <div class="video-wrapper" id="video-wrap-CAM-03">
+                                <div class="video-skeleton" id="skeleton-CAM-03" aria-hidden="true">
+                                    <span class="spinner-dot"></span>
+                                    <span>Connecting CAM-03 MJPEG stream...</span>
+                                </div>
+                                <img
+                                    id="feed-CAM-03"
+                                    src="https://city-vision-ai.onrender.com/video_feed/CAM-03"
+                                    alt="Live synthetic camera feed for CAM-03"
+                                    data-cam-id="CAM-03"
+                                >
+                                <div class="hud-reticle" aria-hidden="true">
+                                    <span class="hud-corner hud-tl"></span>
+                                    <span class="hud-corner hud-tr"></span>
+                                    <span class="hud-corner hud-bl"></span>
+                                    <span class="hud-corner hud-br"></span>
+                                </div>
+                                <div class="video-overlay-top">
+                                    <span class="overlay-chip">CAM-03 · 800×450</span>
+                                    <span class="overlay-chip overlay-chip-live">● REC · 15 FPS</span>
+                                </div>
+                                <div class="video-overlay-bottom">
+                                    <span class="overlay-chip overlay-chip-subtle">ROI TRACKER ACTIVE</span>
+                                    <span class="overlay-chip overlay-chip-subtle" id="overlay-count-CAM-03">-- VEHICLES</span>
+                                </div>
+                            </div>
+
+                            <div class="camera-metrics">
+                                <div class="metric-item">
+                                    <span>Active Vehicles</span>
+                                    <strong id="active-CAM-03">--</strong>
+                                </div>
+                                <div class="metric-item">
+                                    <span>Unique Tracked</span>
+                                    <strong id="unique-CAM-03">--</strong>
+                                </div>
+                                <div class="metric-item">
+                                    <span>Occupancy</span>
+                                    <strong id="occ-CAM-03">--%</strong>
+                                </div>
+                                <div class="metric-item">
+                                    <span>Density Score</span>
+                                    <strong id="score-CAM-03">--</strong>
+                                </div>
+                            </div>
+
+                            <div class="camera-controls">
+                                <span class="ctrl-label">Traffic Condition: <strong id="sim-cond-CAM-03">--</strong></span>
+                                <div class="control-group">
+                                    
+                                    <button type="button" class="btn-cond btn-sm" data-camera="CAM-03" data-condition="LOW">LOW</button>
+                                    
+                                    <button type="button" class="btn-cond btn-sm" data-camera="CAM-03" data-condition="MODERATE">MODERATE</button>
+                                    
+                                    <button type="button" class="btn-cond btn-sm" data-camera="CAM-03" data-condition="HEAVY">HEAVY</button>
+                                    
+                                </div>
+                            </div>
+                        </article>
+                        
+                    </div>
+                </section>
+
+                <!-- 3. Traffic Analytics Section -->
+                <section id="section-analytics" class="command-section" aria-label="Traffic Analytics">
+                    <div class="section-heading">
+                        <div>
+                            <h3>Traffic Analytics</h3>
+                            <p>Vehicle classification distribution, rolling density telemetry &amp; corridor congestion index</p>
+                        </div>
+                        <div class="section-heading-meta">
+                            <span class="badge badge-purple">REAL-TIME TELEMETRY</span>
+                        </div>
+                    </div>
+
+                    <div class="charts-grid">
+                        <div class="panel glass-panel analytics-panel">
+                            <div class="panel-header">
+                                <div>
+                                    <h4>Traffic Density Trend</h4>
+                                    <span class="panel-note">Rolling corridor density score (0–100 scale)</span>
+                                </div>
+                                <span class="badge badge-purple">LINE SERIES</span>
+                            </div>
+                            <div class="chart-box">
+                                <canvas id="densityTrendChart"></canvas>
+                            </div>
+                        </div>
+
+                        <div class="panel glass-panel analytics-panel">
+                            <div class="panel-header">
+                                <div>
+                                    <h4>Vehicle Type Distribution</h4>
+                                    <span class="panel-note">Active vision-classified fleet mix</span>
+                                </div>
+                                <span class="badge badge-cyan">DOUGHNUT</span>
+                            </div>
+                            <div class="chart-box chart-box-doughnut">
+                                <canvas id="categoryChart"></canvas>
+                                <div class="doughnut-center" aria-hidden="true">
+                                    <strong id="doughnut-center-total">0</strong>
+                                    <span>ACTIVE</span>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Congestion Level Visualization & Vehicle Count Statistics -->
+                    <div class="analytics-subgrid">
+                        <div class="panel glass-panel analytics-panel">
+                            <div class="panel-header">
+                                <div>
+                                    <h4>Corridor Congestion Levels</h4>
+                                    <span class="panel-note">Density score &amp; road occupancy per junction</span>
+                                </div>
+                                <span class="badge badge-sim">LIVE INDEX</span>
+                            </div>
+                            <div class="congestion-bars" id="congestion-bars">
+                                
+                                <div class="congestion-row" id="cong-row-CAM-01">
+                                    <div class="congestion-row-head">
+                                        <span class="congestion-cam-label">
+                                            <strong>CAM-01</strong> · MG Road Junction
+                                        </span>
+                                        <span class="congestion-stats">
+                                            <span id="cong-bar-occ-CAM-01">0%</span> occ ·
+                                            <strong id="cong-bar-score-CAM-01">0</strong>/100
+                                            <span id="cong-bar-pill-CAM-01" class="density-pill density-low">LOW</span>
+                                        </span>
+                                    </div>
+                                    <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="cong-progress-CAM-01">
+                                        <div class="progress-fill progress-low" id="cong-fill-CAM-01" style="width: 0%;"></div>
+                                    </div>
+                                </div>
+                                
+                                <div class="congestion-row" id="cong-row-CAM-02">
+                                    <div class="congestion-row-head">
+                                        <span class="congestion-cam-label">
+                                            <strong>CAM-02</strong> · Silk Board Flyover
+                                        </span>
+                                        <span class="congestion-stats">
+                                            <span id="cong-bar-occ-CAM-02">0%</span> occ ·
+                                            <strong id="cong-bar-score-CAM-02">0</strong>/100
+                                            <span id="cong-bar-pill-CAM-02" class="density-pill density-low">LOW</span>
+                                        </span>
+                                    </div>
+                                    <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="cong-progress-CAM-02">
+                                        <div class="progress-fill progress-low" id="cong-fill-CAM-02" style="width: 0%;"></div>
+                                    </div>
+                                </div>
+                                
+                                <div class="congestion-row" id="cong-row-CAM-03">
+                                    <div class="congestion-row-head">
+                                        <span class="congestion-cam-label">
+                                            <strong>CAM-03</strong> · Indiranagar 100ft Road
+                                        </span>
+                                        <span class="congestion-stats">
+                                            <span id="cong-bar-occ-CAM-03">0%</span> occ ·
+                                            <strong id="cong-bar-score-CAM-03">0</strong>/100
+                                            <span id="cong-bar-pill-CAM-03" class="density-pill density-low">LOW</span>
+                                        </span>
+                                    </div>
+                                    <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="cong-progress-CAM-03">
+                                        <div class="progress-fill progress-low" id="cong-fill-CAM-03" style="width: 0%;"></div>
+                                    </div>
+                                </div>
+                                
+                            </div>
+                        </div>
+
+                        <div class="panel glass-panel analytics-panel">
+                            <div class="panel-header">
+                                <div>
+                                    <h4>Vehicle Count Statistics</h4>
+                                    <span class="panel-note">Active detected vehicles by category</span>
+                                </div>
+                                <span class="badge badge-purple">FLEET MIX</span>
+                            </div>
+                            <div class="vehicle-stats-grid" id="vehicle-stats-grid">
+                                <div class="vstat-tile">
+                                    <span class="vstat-label"><i class="vstat-dot dot-cyan"></i>Cars</span>
+                                    <strong class="vstat-val" id="vstat-car">0</strong>
+                                </div>
+                                <div class="vstat-tile">
+                                    <span class="vstat-label"><i class="vstat-dot dot-blue"></i>Bikes</span>
+                                    <strong class="vstat-val" id="vstat-bike">0</strong>
+                                </div>
+                                <div class="vstat-tile">
+                                    <span class="vstat-label"><i class="vstat-dot dot-purple"></i>Buses</span>
+                                    <strong class="vstat-val" id="vstat-bus">0</strong>
+                                </div>
+                                <div class="vstat-tile">
+                                    <span class="vstat-label"><i class="vstat-dot dot-amber"></i>Trucks</span>
+                                    <strong class="vstat-val" id="vstat-truck">0</strong>
+                                </div>
+                                <div class="vstat-tile">
+                                    <span class="vstat-label"><i class="vstat-dot dot-green"></i>Auto-Rickshaws</span>
+                                    <strong class="vstat-val" id="vstat-auto_rickshaw">0</strong>
+                                </div>
+                                <div class="vstat-tile vstat-tile-total">
+                                    <span class="vstat-label">Active Fleet Total</span>
+                                    <strong class="vstat-val" id="vstat-total">0</strong>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- 4. ANPR Plate Detections Section -->
+                <section id="section-anpr" class="command-section" aria-label="ANPR Plate Detections">
+                    <div class="section-heading">
+                        <div>
+                            <h3>ANPR Plate Detections</h3>
+                            <p>Automated number plate recognition stream &amp; OCR telemetry</p>
+                        </div>
+                        <div class="section-heading-meta">
+                            <span class="badge badge-cyan">ANPR STREAM</span>
+                        </div>
+                    </div>
+
+                    <!-- Recent ANPR Plate Detections -->
+                    <div class="panel glass-panel">
+                        <div class="panel-header panel-header-wrap">
+                            <div>
+                                <h4>Recent ANPR Plate Detections</h4>
+                                <span id="ocr-mode-note" class="panel-note">Checking OCR status...</span>
+                            </div>
+                            <div class="anpr-legend">
+                                <span class="tag tag-ocr">EasyOCR</span>
+                                <span class="tag tag-fallback">Synthetic Fallback</span>
+                            </div>
+                        </div>
+                        <div class="table-wrap table-wrap-alerts">
+                            <table class="data-table">
+                                <thead>
+                                    <tr>
+                                        <th class="col-cam">Camera</th>
+                                        <th>Track ID</th>
+                                        <th class="col-plate">Plate</th>
+                                        <th>Vehicle Type</th>
+                                        <th>Recognition Method</th>
+                                        <th>OCR Confidence</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="plates-table-body">
+                                    <tr><td colspan="6" class="empty-cell">Waiting for plate reads...</td></tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- 5. Vehicle Search & Movement History Section -->
+                <section class="panel glass-panel vehicle-search-section" id="vehicle-search-section" aria-label="Vehicle Search &amp; Movement History">
+                    <div class="panel-header panel-header-wrap">
+                        <div class="panel-title-group">
+                            <h3>Vehicle Search &amp; Movement History</h3>
+                            <span class="badge badge-sim">SYNTHETIC TEST DATA</span>
+                            <span class="badge badge-history">HISTORICAL SIGHTINGS ONLY</span>
+                        </div>
+                        <span class="panel-note">Query any registration plate across CAM-01, CAM-02 &amp; CAM-03 (or click any plate chip above)</span>
+                    </div>
+
+                    <div class="disclaimer-callout" role="note">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <circle cx="12" cy="12" r="10"/>
+                            <line x1="12" y1="16" x2="12" y2="12"/>
+                            <line x1="12" y1="8" x2="12.01" y2="8"/>
+                        </svg>
+                        <span>Historical synthetic sightings only. The latest recorded camera does not indicate the vehicle's current location.</span>
+                    </div>
+
+                    <form id="vehicle-search-form" class="search-toolbar" novalidate>
+                        <div class="search-input-wrap">
+                            <label for="vehicle-plate-input" class="sr-only">Vehicle Registration Number</label>
+                            <span class="search-input-icon" aria-hidden="true">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                    <circle cx="11" cy="11" r="8"/>
+                                    <path d="M21 21l-4.35-4.35"/>
+                                </svg>
+                            </span>
+                            <input
+                                id="vehicle-plate-input"
+                                type="text"
+                                class="search-input"
+                                maxlength="32"
+                                autocomplete="off"
+                                placeholder="Enter registration number (e.g. KA 01 AB 1042 or ka01ab1042)"
+                            >
+                        </div>
+                        <div class="search-actions">
+                            <button type="submit" id="vehicle-search-btn" class="btn-primary">
+                                <span id="search-btn-spinner" class="btn-spinner hidden" aria-hidden="true"></span>
+                                Search History
+                            </button>
+                            <button type="button" id="report-missing-btn" class="btn-missing">Report Missing Vehicle</button>
+                        </div>
+                    </form>
+
+                    <div id="quick-plate-bar" class="quick-plate-bar hidden">
+                        <span class="quick-plate-label">Recent Detected Plates:</span>
+                        <div id="quick-plate-chips" class="quick-plate-chips"></div>
+                    </div>
+
+                    <div id="vehicle-search-feedback" class="search-feedback hidden" role="status"></div>
+
+                    <div id="vehicle-missing-banner" class="missing-banner hidden"></div>
+
+                    <div id="vehicle-search-empty" class="search-empty-state">
+                        <div class="empty-state-icon" aria-hidden="true">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                                <circle cx="11" cy="11" r="7"/>
+                                <path d="M21 21l-4.35-4.35"/>
+                            </svg>
+                        </div>
+                        <p>Enter a synthetic registration number above to inspect permanent vehicle ID, historical camera sightings, and movement timeline across CAM-01, CAM-02, and CAM-03.</p>
+                    </div>
+
+                    <div id="vehicle-search-results" class="vehicle-search-results hidden">
+                        <!-- Prominent Latest Sighting Card -->
+                        <div class="latest-sighting-card" id="latest-sighting-card">
+                            <div class="latest-sighting-top">
+                                <div>
+                                    <span class="latest-eyebrow">Latest Recorded Sighting (Historical — Not Current Location)</span>
+                                    <div class="latest-plate-row">
+                                        <span id="vs-latest-perm-id" class="plate-chip mono-cell">--</span>
+                                        <span id="vs-latest-plate" class="plate-chip plate-chip-lg">--</span>
+                                        <span id="vs-latest-type" class="tag tag-normal">--</span>
+                                        <span id="vs-status-badges" class="status-badge-group"></span>
+                                    </div>
+                                </div>
+                                <div class="latest-camera-box">
+                                    <span class="latest-box-label">Latest Recorded Camera &amp; Location</span>
+                                    <div id="vs-latest-cam-pill"></div>
+                                    <strong id="vs-latest-location" class="latest-location-text">--</strong>
+                                </div>
+                            </div>
+                            <div class="latest-sighting-meta">
+                                <span><strong>Timestamp (UTC):</strong> <span id="vs-latest-time">--</span></span>
+                                <span><strong>Camera Track ID:</strong> <span id="vs-latest-track" class="mono-cell">--</span></span>
+                                <span><strong>OCR Method:</strong> <span id="vs-latest-method">--</span></span>
+                            </div>
+                            <p id="vs-location-disclaimer" class="location-disclaimer"></p>
+                        </div>
+
+                        <!-- Summary Metrics Grid -->
+                        <div class="vehicle-summary-grid">
+                            <div class="summary-stat">
+                                <span>Permanent Vehicle ID</span>
+                                <strong id="vs-sum-perm-id" class="mono-cell">--</strong>
+                            </div>
+                            <div class="summary-stat">
+                                <span>Registration Number</span>
+                                <strong id="vs-sum-plate" class="mono-cell">--</strong>
+                            </div>
+                            <div class="summary-stat">
+                                <span>Vehicle Type</span>
+                                <strong id="vs-sum-type">--</strong>
+                            </div>
+                            <div class="summary-stat">
+                                <span>Total Sightings</span>
+                                <strong id="vs-sum-total">0</strong>
+                            </div>
+                            <div class="summary-stat">
+                                <span>First Sighting</span>
+                                <strong id="vs-sum-first">--</strong>
+                            </div>
+                            <div class="summary-stat">
+                                <span>Latest Sighting</span>
+                                <strong id="vs-sum-latest">--</strong>
+                            </div>
+                            <div class="summary-stat">
+                                <span>Latest Camera ID</span>
+                                <strong id="vs-sum-cam">--</strong>
+                            </div>
+                            <div class="summary-stat">
+                                <span>Latest Recorded Location</span>
+                                <strong id="vs-sum-location">--</strong>
+                            </div>
+                        </div>
+
+                        <!-- Chronological Movement History Table -->
+                        <div class="history-table-header">
+                            <h4>Complete Chronological Movement History</h4>
+                            <span id="vs-history-count" class="panel-note">0 sightings</span>
+                        </div>
+                        <div class="table-wrap table-wrap-history">
+                            <table class="data-table history-table">
+                                <thead>
+                                    <tr>
+                                        <th class="col-id">#</th>
+                                        <th class="col-cam">Camera</th>
+                                        <th>Location</th>
+                                        <th class="col-time">Timestamp (UTC)</th>
+                                        <th>Camera Track ID</th>
+                                        <th>Vehicle Type</th>
+                                        <th>OCR Method</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="vehicle-history-body">
+                                    <tr><td colspan="7" class="empty-cell">No sightings to display.</td></tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- 6. System Status Section -->
+                <section id="section-system-status" class="command-section" aria-label="System Status">
+                    <div class="panel glass-panel system-status-panel">
+                        <div class="panel-header panel-header-wrap">
+                            <div>
+                                <h4>System Status &amp; Pipeline Diagnostics</h4>
+                                <span class="panel-note">Live health checks from Flask backend, OpenCV pipeline &amp; SQLite store</span>
+                            </div>
+                            <span id="sys-health-badge" class="badge badge-live">CHECKING...</span>
+                        </div>
+
+                        <div class="system-status-grid">
+                            <div class="sys-card">
+                                <span class="sys-label">Backend Worker</span>
+                                <strong id="sys-worker-status" class="sys-value">--</strong>
+                                <span class="sys-meta">Flask threaded telemetry loop</span>
+                            </div>
+                            <div class="sys-card">
+                                <span class="sys-label">Camera Pipeline</span>
+                                <strong id="sys-camera-status" class="sys-value">--</strong>
+                                <span class="sys-meta">OpenCV multi-camera tracker</span>
+                            </div>
+                            <div class="sys-card">
+                                <span class="sys-label">ANPR Recognition</span>
+                                <strong id="sys-ocr-status" class="sys-value">--</strong>
+                                <span class="sys-meta">EasyOCR + explicit synthetic fallback</span>
+                            </div>
+                            <div class="sys-card">
+                                <span class="sys-label">Data Source &amp; Sync</span>
+                                <strong id="sys-sync-time" class="sys-value">--</strong>
+                                <span id="sys-data-source" class="sys-meta">SQLite persistent test storage</span>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+            </main>
+        </div>
+    </div>
+
+    <script src="./config.js"></script>
+    <script src="./js/dashboard.js"></script>
+</body>
+</html>

@@ -363,6 +363,13 @@ def create_app(
     if start_worker:
         service.start()
 
+    @app.after_request
+    def _add_cors_headers(response: Response) -> Response:
+        response.headers.setdefault("Access-Control-Allow-Origin", "*")
+        response.headers.setdefault("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        response.headers.setdefault("Access-Control-Allow-Headers", "Content-Type")
+        return response
+
     @app.route("/")
     def dashboard() -> str:
         return render_template(
@@ -542,8 +549,17 @@ def create_app(
     return app
 
 
+# Expose a single top-level Flask `app` instance for WSGI/Vercel entrypoints.
+# On Vercel serverless, skip background worker threads and runtime EasyOCR model downloads.
+app = create_app(
+    start_worker=not config.IS_VERCEL,
+    enable_ocr=not config.IS_VERCEL,
+)
+
+
 if __name__ == "__main__":
     debug_mode = False
-    should_start_worker = (not debug_mode) or (os.environ.get("WERKZEUG_RUN_MAIN") == "true")
-    flask_app = create_app(start_worker=should_start_worker)
-    flask_app.run(host="127.0.0.1", port=5000, debug=debug_mode, threaded=True)
+    port = int(os.environ.get("PORT", "5000"))
+    default_host = "0.0.0.0" if "PORT" in os.environ else "127.0.0.1"
+    host = os.environ.get("HOST", default_host)
+    app.run(host=host, port=port, debug=debug_mode, threaded=True)

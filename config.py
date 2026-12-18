@@ -1,13 +1,26 @@
 """Central configuration for CityVision AI."""
 
+import os
+import tempfile
 from pathlib import Path
 
 # Base project directory
 BASE_DIR = Path(__file__).resolve().parent
 
+# Serverless / Vercel runtime detection (deployment directory is read-only; /tmp is writable)
+IS_VERCEL = bool(os.environ.get("VERCEL") or os.environ.get("VERCEL_ENV"))
+
 # SQLite database path
-DATA_DIR = BASE_DIR / "data"
-DB_PATH = DATA_DIR / "cityvision.db"
+_env_db_path = os.environ.get("CITYVISION_DB_PATH")
+if _env_db_path:
+    DB_PATH = Path(_env_db_path)
+    DATA_DIR = DB_PATH.parent
+elif IS_VERCEL:
+    DATA_DIR = Path(tempfile.gettempdir()) / "cityvision"
+    DB_PATH = DATA_DIR / "cityvision.db"
+else:
+    DATA_DIR = BASE_DIR / "data"
+    DB_PATH = DATA_DIR / "cityvision.db"
 
 # Simulated camera definitions (3 urban junctions)
 CAMERAS = {
