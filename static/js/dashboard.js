@@ -1,10 +1,22 @@
 /* CityVision AI – Smart City Traffic Command Center Controller */
 
-const API_BASE = (
-    typeof window !== "undefined" && window.CITYVISION_API_BASE
-        ? String(window.CITYVISION_API_BASE)
-        : ""
-).replace(/\/+$/, "");
+const DEFAULT_RENDER_API_BASE = "https://city-vision-ai.onrender.com";
+
+function resolveApiBase() {
+    if (typeof window !== "undefined") {
+        const configured = window.CITYVISION_API_BASE;
+        if (configured && String(configured).trim()) {
+            return String(configured).trim().replace(/\/+$/, "");
+        }
+        const host = window.location && window.location.hostname ? window.location.hostname : "";
+        if (host.endsWith(".vercel.app")) {
+            return DEFAULT_RENDER_API_BASE;
+        }
+    }
+    return "";
+}
+
+const API_BASE = resolveApiBase();
 
 function apiUrl(path) {
     if (!API_BASE) return path;
@@ -250,33 +262,139 @@ function initFullscreenButtons() {
     });
 }
 
+const videoFeedControllers = new Map();
+
 function initVideoFeeds() {
     CAMERA_IDS.forEach((camId) => {
         const img = document.getElementById(`feed-${camId}`);
         const wrap = document.getElementById(`video-wrap-${camId}`);
         if (!img || !wrap) return;
 
-        const streamPath = `/video_feed/${camId}`;
-        const baseSrc = API_BASE ? apiUrl(streamPath) : (img.getAttribute("src") || streamPath);
-        if (API_BASE && img.getAttribute("src") !== baseSrc) {
-            img.src = baseSrc;
+        const streamBase = apiUrl(`/video_feed/${camId}`);
+        const frameBase = apiUrl(`/api/frame/${camId}`);
+
+        const state = {
+            errorCount: 0,
+            mode: "mjpeg",
+            mjpegLoaded: false,
+            retryTimer: null,
+            watchdogTimer: null,
+            snapshotTimer: null,
+            lastUpgradeAttempt: 0,
+        };
+
+        function clearTimers() {
+            if (state.retryTimer) {
+                clearTimeout(state.retryTimer);
+                state.retryTimer = null;
+            }
+            if (state.watchdogTimer) {
+                clearTimeout(state.watchdogTimer);
+                state.watchdogTimer = null;
+            }
         }
-        if (img.complete && img.naturalWidth > 0) {
-            wrap.classList.add("is-loaded");
+
+        function stopSnapshotLoop() {
+            if (state.snapshotTimer) {
+                clearInterval(state.snapshotTimer);
+                state.snapshotTimer = null;
+            }
+        }
+
+        function startMjpeg(forceCacheBust = false) {
+            clearTimers();
+            stopSnapshotLoop();
+            state.mode = "mjpeg";
+            state.mjpegLoaded = false;
+            const target = forceCacheBust
+                ? `${streamBase}${streamBase.includes("?") ? "&" : "?"}_t=${Date.now()}`
+                : streamBase;
+            if (img.getAttribute("src") !== target) {
+                img.src = target;
+            }
+            state.watchdogTimer = setTimeout(() => {
+                if (!state.mjpegLoaded && state.mode === "mjpeg") {
+                    handleFailure();
+                }
+            }, 12000);
+        }
+
+        function loadSnapshotOnce() {
+            const sep = frameBase.includes("?") ? "&" : "?";
+            img.src = `${frameBase}${sep}_t=${Date.now()}`;
+        }
+
+        function startSnapshotFallback() {
+            clearTimers();
+            stopSnapshotLoop();
+            state.mode = "snapshot";
+            state.lastUpgradeAttempt = Date.now();
+            loadSnapshotOnce();
+            state.snapshotTimer = setInterval(() => {
+                if (Date.now() - state.lastUpgradeAttempt >= 15000) {
+                    startMjpeg(true);
+                    return;
+                }
+                loadSnapshotOnce();
+            }, 1000);
+        }
+
+        function handleFailure() {
+            clearTimers();
+            state.errorCount += 1;
+            if (state.mode === "mjpeg") {
+                wrap.classList.remove("is-loaded");
+            }
+            if (state.errorCount >= 2) {
+                startSnapshotFallback();
+                return;
+            }
+            const delay = Math.min(6000, state.errorCount * 2000);
+            state.retryTimer = setTimeout(() => {
+                startMjpeg(true);
+            }, delay);
         }
 
         img.addEventListener("load", () => {
+            clearTimers();
             wrap.classList.add("is-loaded");
+            if (state.mode === "mjpeg") {
+                state.mjpegLoaded = true;
+                state.errorCount = 0;
+                stopSnapshotLoop();
+            }
         });
 
         img.addEventListener("error", () => {
-            wrap.classList.remove("is-loaded");
-            setTimeout(() => {
-                const sep = baseSrc.includes("?") ? "&" : "?";
-                img.src = `${baseSrc}${sep}_t=${Date.now()}`;
-            }, 2000);
+            if (state.mode === "snapshot") {
+                return;
+            }
+            handleFailure();
         });
+
+        videoFeedControllers.set(camId, {
+            retryIfUnloaded() {
+                if (!wrap.classList.contains("is-loaded") && state.mode === "mjpeg") {
+                    state.errorCount = 0;
+                    startMjpeg(true);
+                }
+            },
+        });
+
+        if (img.complete && img.naturalWidth > 0) {
+            state.mjpegLoaded = true;
+            wrap.classList.add("is-loaded");
+        } else if (img.complete && img.naturalWidth === 0) {
+            // Stream failed before DOMContentLoaded attached listeners.
+            startMjpeg(true);
+        } else {
+            startMjpeg(false);
+        }
     });
+}
+
+function retryUnloadedVideoFeeds() {
+    videoFeedControllers.forEach((ctrl) => ctrl.retryIfUnloaded());
 }
 
 function makeVerticalGradient(ctx, rgbaTop, rgbaBottom) {
@@ -482,19 +600,40 @@ function highlightActiveConditionButtons(cameraId, activeCond) {
         });
 }
 
-async function fetchJsonSafe(url, options) {
+async function fetchJsonWithStatus(url, options = {}, timeoutMs = 25000) {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 8000);
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
     const targetUrl = url.startsWith("/") ? apiUrl(url) : url;
+    const isCrossOrigin = /^https?:\/\//i.test(targetUrl);
     try {
-        const resp = await fetch(targetUrl, { ...options, signal: controller.signal });
-        if (!resp.ok) {
-            throw new Error(`HTTP ${resp.status}`);
+        const resp = await fetch(targetUrl, {
+            cache: "no-store",
+            mode: isCrossOrigin ? "cors" : "same-origin",
+            ...options,
+            signal: controller.signal,
+        });
+        let data = null;
+        try {
+            data = await resp.json();
+        } catch (_) {
+            data = null;
         }
-        return await resp.json();
+        return { ok: resp.ok, status: resp.status, data };
     } finally {
         clearTimeout(timer);
     }
+}
+
+async function fetchJsonSafe(url, options = {}, timeoutMs = 25000) {
+    const res = await fetchJsonWithStatus(url, options, timeoutMs);
+    if (!res.ok) {
+        const detail = res.data && res.data.error ? `: ${res.data.error}` : "";
+        throw new Error(`HTTP ${res.status}${detail}`);
+    }
+    if (res.data === null) {
+        throw new Error("Invalid JSON response");
+    }
+    return res.data;
 }
 
 function updateCongestionBar(camId, snap) {
@@ -622,7 +761,10 @@ async function refreshHistory() {
     if (!densityTrendChart) return;
     const history = await fetchJsonSafe("/api/history?limit=25");
 
-    const refSeries = history["CAM-01"] || [];
+    const refSeries = CAMERA_IDS.reduce((best, camId) => {
+        const series = Array.isArray(history[camId]) ? history[camId] : [];
+        return series.length > best.length ? series : best;
+    }, []);
     const labels = refSeries.map((pt) => {
         const ts = pt.timestamp || "";
         return ts.includes("T") ? ts.split("T")[1].slice(0, 8) : ts;
@@ -630,7 +772,8 @@ async function refreshHistory() {
 
     densityTrendChart.data.labels = labels;
     CAMERA_IDS.forEach((camId, idx) => {
-        const series = history[camId] || [];
+        if (!densityTrendChart.data.datasets[idx]) return;
+        const series = Array.isArray(history[camId]) ? history[camId] : [];
         densityTrendChart.data.datasets[idx].data = series.map((pt) => pt.density_score ?? 0);
     });
     densityTrendChart.update("none");
@@ -811,23 +954,38 @@ async function refreshHealth() {
     }
 }
 
+let refreshLoopTimer = null;
+
 async function refreshDashboard() {
-    try {
-        await Promise.all([
-            refreshAnalytics(),
-            refreshHistory(),
-            refreshAnprPlates(),
-            refreshHealth(),
-        ]);
-        setStatusBadge(true);
-    } catch (err) {
-        setStatusBadge(false);
+    const results = await Promise.allSettled([
+        refreshAnalytics(),
+        refreshHistory(),
+        refreshAnprPlates(),
+        refreshHealth(),
+    ]);
+
+    const anyOk = results.some((r) => r.status === "fulfilled");
+    const healthOk = results[3] && results[3].status === "fulfilled";
+
+    setStatusBadge(anyOk);
+    if (healthOk) {
+        retryUnloadedVideoFeeds();
+    } else {
         const healthBadge = document.getElementById("sys-health-badge");
         if (healthBadge) {
             healthBadge.textContent = "CONNECTION DELAYED";
             healthBadge.className = "badge badge-offline";
         }
     }
+}
+
+async function scheduleDashboardLoop() {
+    if (refreshLoopTimer) {
+        clearTimeout(refreshLoopTimer);
+        refreshLoopTimer = null;
+    }
+    await refreshDashboard();
+    refreshLoopTimer = setTimeout(scheduleDashboardLoop, 1500);
 }
 
 function bindConditionControls() {
@@ -961,7 +1119,9 @@ function renderVehicleSearchResult(data) {
 
     document.getElementById("vs-latest-cam-pill").innerHTML = renderCameraPill(data.latest_camera_id);
     document.getElementById("vs-latest-location").textContent = data.latest_camera_location || "--";
-    document.getElementById("vs-latest-time").textContent = `${latestTs.main} (${latestTs.sub})`;
+    document.getElementById("vs-latest-time").textContent = latestTs.sub
+        ? `${latestTs.main} (${latestTs.sub})`
+        : latestTs.main;
     document.getElementById("vs-latest-track").textContent = latest.track_id || "--";
     document.getElementById("vs-latest-method").innerHTML = formatRecognitionMethodTag(
         latest.recognition_method,
@@ -1023,13 +1183,19 @@ async function performVehicleSearch(rawInput) {
     setSearchFeedback("");
     setSearchLoading(true);
     try {
-        const resp = await fetch(apiUrl(`/api/vehicle/search?plate=${encodeURIComponent(normalized)}`));
-        const data = await resp.json();
-        if (!resp.ok) {
-            setSearchFeedback(data.error || `Search failed (HTTP ${resp.status})`, "error");
+        const res = await fetchJsonWithStatus(
+            `/api/vehicle/search?plate=${encodeURIComponent(normalized)}`
+        );
+        if (!res.ok) {
+            const msg = (res.data && res.data.error) || `Search failed (HTTP ${res.status})`;
+            setSearchFeedback(msg, "error");
             return;
         }
-        renderVehicleSearchResult(data);
+        if (!res.data) {
+            setSearchFeedback("Invalid response received from vehicle search API.", "error");
+            return;
+        }
+        renderVehicleSearchResult(res.data);
     } catch (err) {
         setSearchFeedback("Unable to query vehicle search API right now.", "error");
     } finally {
@@ -1049,21 +1215,25 @@ async function performReportMissing(rawInput) {
     }
 
     try {
-        const resp = await fetch(apiUrl("/api/vehicle/report-missing"), {
+        const res = await fetchJsonWithStatus("/api/vehicle/report-missing", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ plate: normalized }),
         });
-        const data = await resp.json();
-        if (!resp.ok) {
-            setSearchFeedback(data.error || `Failed to report missing (HTTP ${resp.status})`, "error");
+        if (!res.ok) {
+            const msg = (res.data && res.data.error) || `Failed to report missing (HTTP ${res.status})`;
+            setSearchFeedback(msg, "error");
+            return;
+        }
+        if (!res.data) {
+            setSearchFeedback("Invalid response received while reporting missing vehicle.", "error");
             return;
         }
         setSearchFeedback(
-            `Marked synthetic test vehicle ${data.plate_number} as REPORTED MISSING. Displaying historical sightings.`,
+            `Marked synthetic test vehicle ${res.data.plate_number} as REPORTED MISSING. Displaying historical sightings.`,
             "warn"
         );
-        await performVehicleSearch(data.plate_number);
+        await performVehicleSearch(res.data.plate_number);
     } catch (err) {
         setSearchFeedback("Unable to submit missing-vehicle report right now.", "error");
     }
@@ -1111,6 +1281,5 @@ document.addEventListener("DOMContentLoaded", () => {
     initCharts();
     bindConditionControls();
     bindVehicleSearchControls();
-    refreshDashboard();
-    setInterval(refreshDashboard, 1500);
+    scheduleDashboardLoop();
 });

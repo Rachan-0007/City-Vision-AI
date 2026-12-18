@@ -274,3 +274,72 @@ def test_vehicle_sightings_persist_across_app_restart(tmp_path):
         assert data["found"] is True
         assert data["total_sightings"] >= 1
     app2.extensions["cityvision"].stop()
+
+
+def test_cors_allows_exact_vercel_production_origin_and_preflight(client):
+    vercel_origin = "https://city-vision-ai-two.vercel.app"
+
+    health = client.get("/api/health", headers={"Origin": vercel_origin})
+    assert health.status_code == 200
+    assert health.headers.get("Access-Control-Allow-Origin") == vercel_origin
+    assert "Origin" in (health.headers.get("Vary") or "")
+
+    for endpoint in ("/api/condition", "/api/vehicle/report-missing"):
+        preflight = client.open(
+            endpoint,
+            method="OPTIONS",
+            headers={
+                "Origin": vercel_origin,
+                "Access-Control-Request-Method": "POST",
+                "Access-Control-Request-Headers": "Content-Type",
+            },
+        )
+        assert preflight.status_code == 204
+        assert preflight.headers.get("Access-Control-Allow-Origin") == vercel_origin
+        assert "POST" in (preflight.headers.get("Access-Control-Allow-Methods") or "")
+        assert "Content-Type" in (preflight.headers.get("Access-Control-Allow-Headers") or "")
+
+    disallowed = client.get("/api/health", headers={"Origin": "https://untrusted.example.com"})
+    assert disallowed.status_code == 200
+    assert disallowed.headers.get("Access-Control-Allow-Origin") is None
+
+
+def test_video_feed_and_frame_cross_origin_headers(client):
+    frame_resp = client.get("/api/frame/CAM-01")
+    assert frame_resp.status_code == 200
+    assert frame_resp.headers.get("Cross-Origin-Resource-Policy") == "cross-origin"
+    assert "no-store" in (frame_resp.headers.get("Cache-Control") or "")
+
+    stream_resp = client.get("/video_feed/CAM-01")
+    try:
+        assert stream_resp.status_code == 200
+        assert "multipart/x-mixed-replace" in stream_resp.mimetype
+        assert stream_resp.headers.get("Cross-Origin-Resource-Policy") == "cross-origin"
+        assert stream_resp.headers.get("X-Accel-Buffering") == "no"
+        assert "no-store" in (stream_resp.headers.get("Cache-Control") or "")
+        first_chunk = next(stream_resp.response)
+        assert b"Content-Type: image/jpeg" in first_chunk
+    finally:
+        stream_resp.close()
+
+
+def test_worker_auto_heals_if_thread_dropped_after_fork(tmp_path):
+    app = create_app(
+        db_path=tmp_path / "fork_heal.db",
+        start_worker=False,
+        enable_ocr=False,
+        seed=42,
+    )
+    service = app.extensions["cityvision"]
+    # Simulate forked child process where _should_run was True but thread was not copied.
+    service._should_run = True
+    service._running = True
+    service._thread = None
+
+    try:
+        with app.test_client() as test_client:
+            resp = test_client.get("/api/health")
+            assert resp.status_code == 200
+            assert resp.get_json()["worker_running"] is True
+    finally:
+        service.stop()

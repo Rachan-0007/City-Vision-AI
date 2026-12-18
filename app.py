@@ -102,6 +102,8 @@ class CityVisionService:
         self._compute_lock = threading.Lock()
         self._state_lock = threading.Lock()
         self._running = False
+        self._should_run = False
+        self._interval_seconds = 0.09
         self._thread: Optional[threading.Thread] = None
 
         # Run one initial tick without blocking startup on EasyOCR initialization.
@@ -109,13 +111,10 @@ class CityVisionService:
 
     @property
     def is_running(self) -> bool:
-        return self._running
+        return bool(self._running and self._thread is not None and self._thread.is_alive())
 
-    def start(self, interval_seconds: float = 0.09) -> None:
-        """Start the controlled background processing thread (idempotent)."""
-        if self._running:
-            return
-        self._running = True
+    def _spawn_worker_thread(self) -> None:
+        interval_seconds = self._interval_seconds
 
         def _worker() -> None:
             while self._running:
@@ -133,8 +132,27 @@ class CityVisionService:
         )
         self._thread.start()
 
+    def ensure_worker_alive(self) -> None:
+        """Restart the background worker thread if a process fork dropped it."""
+        if not self._should_run:
+            return
+        if self._thread is not None and self._thread.is_alive():
+            return
+        self._running = True
+        self._spawn_worker_thread()
+
+    def start(self, interval_seconds: float = 0.09) -> None:
+        """Start the controlled background processing thread (idempotent)."""
+        self._interval_seconds = float(interval_seconds)
+        self._should_run = True
+        if self.is_running:
+            return
+        self._running = True
+        self._spawn_worker_thread()
+
     def stop(self) -> None:
         """Stop the background processing thread safely."""
+        self._should_run = False
         self._running = False
         if self._thread is not None and self._thread.is_alive():
             self._thread.join(timeout=1.5)
@@ -363,11 +381,29 @@ def create_app(
     if start_worker:
         service.start()
 
+    @app.before_request
+    def _handle_preflight_and_worker() -> Optional[Response]:
+        service.ensure_worker_alive()
+        if request.method == "OPTIONS":
+            return app.make_response(("", 204))
+        return None
+
     @app.after_request
     def _add_cors_headers(response: Response) -> Response:
-        response.headers.setdefault("Access-Control-Allow-Origin", "*")
+        origin = (request.headers.get("Origin") or "").strip().rstrip("/")
+        if origin in config.CORS_ALLOWED_ORIGINS:
+            allow_origin = origin
+        elif not origin:
+            allow_origin = config.VERCEL_PRODUCTION_ORIGIN
+        else:
+            allow_origin = ""
+
+        if allow_origin:
+            response.headers["Access-Control-Allow-Origin"] = allow_origin
+        response.headers.add("Vary", "Origin")
         response.headers.setdefault("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-        response.headers.setdefault("Access-Control-Allow-Headers", "Content-Type")
+        response.headers.setdefault("Access-Control-Allow-Headers", "Content-Type, Accept")
+        response.headers.setdefault("Access-Control-Max-Age", "600")
         return response
 
     @app.route("/")
@@ -396,7 +432,10 @@ def create_app(
         jpeg = service.get_frame_jpeg(camera_id)
         if jpeg is None:
             return jsonify({"error": "Frame not available yet"}), 503
-        return Response(jpeg, mimetype="image/jpeg")
+        resp = Response(jpeg, mimetype="image/jpeg")
+        resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+        resp.headers["Cross-Origin-Resource-Policy"] = "cross-origin"
+        return resp
 
     @app.route("/video_feed/<camera_id>")
     def video_feed(camera_id: str) -> Any:
@@ -404,19 +443,27 @@ def create_app(
             return jsonify({"error": f"Unknown camera '{camera_id}'"}), 404
 
         def _generate():
-            while True:
-                jpeg = service.get_frame_jpeg(camera_id)
-                if jpeg is not None:
-                    yield (
-                        b"--frame\r\n"
-                        b"Content-Type: image/jpeg\r\n\r\n" + jpeg + b"\r\n"
-                    )
-                time.sleep(0.09)
+            try:
+                while True:
+                    jpeg = service.get_frame_jpeg(camera_id)
+                    if jpeg is not None:
+                        yield (
+                            b"--frame\r\n"
+                            b"Content-Type: image/jpeg\r\n\r\n" + jpeg + b"\r\n"
+                        )
+                    time.sleep(0.09)
+            except GeneratorExit:
+                return
 
-        return Response(
+        resp = Response(
             _generate(),
             mimetype="multipart/x-mixed-replace; boundary=frame",
         )
+        resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+        resp.headers["Pragma"] = "no-cache"
+        resp.headers["X-Accel-Buffering"] = "no"
+        resp.headers["Cross-Origin-Resource-Policy"] = "cross-origin"
+        return resp
 
     @app.route("/api/analytics")
     def api_analytics() -> Response:

@@ -10,6 +10,28 @@ BASE_DIR = Path(__file__).resolve().parent
 # Serverless / Vercel runtime detection (deployment directory is read-only; /tmp is writable)
 IS_VERCEL = bool(os.environ.get("VERCEL") or os.environ.get("VERCEL_ENV"))
 
+# Production origins and CORS allowlist
+VERCEL_PRODUCTION_ORIGIN = "https://city-vision-ai-two.vercel.app"
+RENDER_PRODUCTION_ORIGIN = "https://city-vision-ai.onrender.com"
+_extra_origins = [
+    item.strip().rstrip("/")
+    for item in os.environ.get("CITYVISION_ALLOWED_ORIGINS", "").split(",")
+    if item.strip()
+]
+CORS_ALLOWED_ORIGINS = tuple(
+    dict.fromkeys(
+        [
+            VERCEL_PRODUCTION_ORIGIN,
+            RENDER_PRODUCTION_ORIGIN,
+            "http://127.0.0.1:5000",
+            "http://localhost:5000",
+            "http://127.0.0.1:3000",
+            "http://localhost:3000",
+            *_extra_origins,
+        ]
+    )
+)
+
 # SQLite database path
 _env_db_path = os.environ.get("CITYVISION_DB_PATH")
 if _env_db_path:
