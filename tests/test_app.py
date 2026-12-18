@@ -343,3 +343,34 @@ def test_worker_auto_heals_if_thread_dropped_after_fork(tmp_path):
             assert resp.get_json()["worker_running"] is True
     finally:
         service.stop()
+
+
+def test_create_app_returns_flask_quickly_and_module_import_is_lazy(tmp_path):
+    import importlib
+    import sys
+
+    from flask import Flask
+
+    # Fresh import should not eagerly build a second Flask app when using app:create_app()
+    sys.modules.pop("app", None)
+    app_mod = importlib.import_module("app")
+    assert app_mod._default_app is None
+
+    flask_app = app_mod.create_app(
+        db_path=tmp_path / "factory_test.db",
+        start_worker=True,
+        enable_ocr=False,
+        seed=42,
+    )
+    assert isinstance(flask_app, Flask)
+    svc = flask_app.extensions["cityvision"]
+    try:
+        with flask_app.test_client() as c:
+            health = c.get("/api/health")
+            assert health.status_code == 200
+            assert health.get_json()["worker_running"] is True
+            analytics = c.get("/api/analytics")
+            assert analytics.status_code == 200
+            assert set(analytics.get_json()["cameras"].keys()) == set(config.CAMERAS.keys())
+    finally:
+        svc.stop()

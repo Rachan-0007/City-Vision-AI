@@ -7,6 +7,7 @@ or OCR is disabled/unavailable.
 
 from __future__ import annotations
 
+import importlib.util
 import time
 from typing import Any, Optional
 
@@ -17,10 +18,35 @@ import config
 from database.db_manager import DatabaseManager
 from simulator.plate_generator import normalize_plate, validate_plate
 
-try:
-    import easyocr  # type: ignore
-except ImportError:
-    easyocr = None  # type: ignore
+_easyocr_module: Optional[Any] = None
+_easyocr_import_failed = False
+
+
+def _has_easyocr_package() -> bool:
+    if _easyocr_import_failed:
+        return False
+    if _easyocr_module is not None:
+        return True
+    try:
+        return importlib.util.find_spec("easyocr") is not None
+    except Exception:
+        return False
+
+
+def _load_easyocr() -> Optional[Any]:
+    global _easyocr_module, _easyocr_import_failed
+    if _easyocr_import_failed:
+        return None
+    if _easyocr_module is not None:
+        return _easyocr_module
+    try:
+        import easyocr  # type: ignore
+
+        _easyocr_module = easyocr
+        return _easyocr_module
+    except Exception:
+        _easyocr_import_failed = True
+        return None
 
 
 def preprocess_plate_image(plate_crop: np.ndarray, scale: int = 3) -> np.ndarray:
@@ -86,17 +112,18 @@ class ANPRProcessor:
     @property
     def ocr_available(self) -> bool:
         """Return True if EasyOCR is importable and enabled."""
-        return self.enable_ocr and (easyocr is not None or self._reader is not None) and not self._ocr_init_failed
+        return self.enable_ocr and (self._reader is not None or _has_easyocr_package()) and not self._ocr_init_failed
 
     def _get_reader(self) -> Optional[Any]:
         if not self.enable_ocr or self._ocr_init_failed:
             return None
         if self._reader is not None:
             return self._reader
-        if easyocr is None:
+        easyocr_mod = _load_easyocr()
+        if easyocr_mod is None:
             return None
         try:
-            self._reader = easyocr.Reader(["en"], gpu=False, verbose=False)
+            self._reader = easyocr_mod.Reader(["en"], gpu=False, verbose=False)
             return self._reader
         except Exception:
             self._ocr_init_failed = True

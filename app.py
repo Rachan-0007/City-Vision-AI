@@ -76,6 +76,7 @@ class CityVisionService:
         enable_ocr: bool = True,
         anpr_rescan_frames: int = 20,
         sighting_cooldown_seconds: Optional[float] = None,
+        run_initial_step: bool = True,
     ) -> None:
         self.db_manager = DatabaseManager(db_path=db_path)
         self.simulator = TrafficSimulator(seed=seed)
@@ -99,19 +100,32 @@ class CityVisionService:
         self._latest_analytics: dict[str, dict[str, Any]] = {}
         self._recent_plates: deque[dict[str, Any]] = deque(maxlen=20)
 
-        self._compute_lock = threading.Lock()
+        self._compute_lock = threading.RLock()
         self._state_lock = threading.Lock()
         self._running = False
         self._should_run = False
         self._interval_seconds = 0.09
         self._thread: Optional[threading.Thread] = None
 
-        # Run one initial tick without blocking startup on EasyOCR initialization.
-        self.step_once(run_anpr=False)
+        # Only run initial tick eagerly when no background worker will run it (e.g., tests/serverless).
+        if run_initial_step:
+            self.step_once(run_anpr=False)
 
     @property
     def is_running(self) -> bool:
         return bool(self._running and self._thread is not None and self._thread.is_alive())
+
+    def _has_initial_snapshot(self) -> bool:
+        with self._state_lock:
+            return bool(self._latest_analytics) and len(self._latest_jpegs) == len(config.CAMERAS)
+
+    def _ensure_initial_tick(self) -> None:
+        """Populate initial frame and analytics snapshot lazily if tick 0 hasn't completed yet."""
+        if self._has_initial_snapshot():
+            return
+        with self._compute_lock:
+            if not self._has_initial_snapshot():
+                self.step_once(run_anpr=False)
 
     def _spawn_worker_thread(self) -> None:
         interval_seconds = self._interval_seconds
@@ -119,7 +133,8 @@ class CityVisionService:
         def _worker() -> None:
             while self._running:
                 try:
-                    self.step_once()
+                    # Keep the very first tick fast (skip EasyOCR init) so frames/analytics appear immediately.
+                    self.step_once(run_anpr=self._tick_count > 0)
                 except Exception:
                     # Keep worker resilient if a transient frame issue occurs.
                     pass
@@ -233,11 +248,13 @@ class CityVisionService:
 
     def get_frame_jpeg(self, camera_id: str) -> Optional[bytes]:
         """Return latest encoded JPEG frame bytes for *camera_id*."""
+        self._ensure_initial_tick()
         with self._state_lock:
             return self._latest_jpegs.get(camera_id)
 
     def get_analytics_summary(self) -> dict[str, Any]:
         """Return aggregated and per-camera live analytics."""
+        self._ensure_initial_tick()
         with self._state_lock:
             cameras_data: dict[str, dict[str, Any]] = {}
             total_current = 0
@@ -263,6 +280,7 @@ class CityVisionService:
 
     def get_history(self, camera_id: Optional[str] = None, limit: int = 30) -> dict[str, Any]:
         """Return timestamped density score history for charts."""
+        self._ensure_initial_tick()
         with self._state_lock:
             if camera_id is not None:
                 return {camera_id: self.analytics.get_history(camera_id, limit=limit)}
@@ -375,6 +393,7 @@ def create_app(
         db_path=db_path,
         seed=seed,
         enable_ocr=enable_ocr,
+        run_initial_step=not start_worker,
     )
     app.extensions["cityvision"] = service
 
@@ -596,12 +615,23 @@ def create_app(
     return app
 
 
-# Expose a single top-level Flask `app` instance for WSGI/Vercel entrypoints.
-# On Vercel serverless, skip background worker threads and runtime EasyOCR model downloads.
-app = create_app(
-    start_worker=not config.IS_VERCEL,
-    enable_ocr=not config.IS_VERCEL,
-)
+_default_app: Optional[Flask] = None
+_default_app_lock = threading.Lock()
+
+
+def __getattr__(name: str) -> Any:
+    """Lazily expose a single `app` instance for `app:app` / Vercel without duplicating `app:create_app()`."""
+    if name == "app":
+        global _default_app
+        if _default_app is None:
+            with _default_app_lock:
+                if _default_app is None:
+                    _default_app = create_app(
+                        start_worker=not config.IS_VERCEL,
+                        enable_ocr=not config.IS_VERCEL,
+                    )
+        return _default_app
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 if __name__ == "__main__":
@@ -609,4 +639,4 @@ if __name__ == "__main__":
     port = int(os.environ.get("PORT", "5000"))
     default_host = "0.0.0.0" if "PORT" in os.environ else "127.0.0.1"
     host = os.environ.get("HOST", default_host)
-    app.run(host=host, port=port, debug=debug_mode, threaded=True)
+    __getattr__("app").run(host=host, port=port, debug=debug_mode, threaded=True)
