@@ -110,9 +110,13 @@ function initSidebarNavigation() {
     const backdrop = document.getElementById("sidebar-backdrop");
     const navItems = Array.from(document.querySelectorAll(".nav-item[data-nav-target]"));
 
-    if (shell && localStorage.getItem("cv_sidebar_collapsed") === "true") {
-        shell.classList.add("sidebar-collapsed");
-        if (collapseBtn) collapseBtn.setAttribute("aria-expanded", "false");
+    try {
+        if (shell && localStorage.getItem("cv_sidebar_collapsed") === "true") {
+            shell.classList.add("sidebar-collapsed");
+            if (collapseBtn) collapseBtn.setAttribute("aria-expanded", "false");
+        }
+    } catch (_) {
+        // Ignore storage errors in restricted contexts
     }
 
     if (collapseBtn && shell) {
@@ -329,6 +333,7 @@ function initVideoFeeds() {
             stopSnapshotLoop();
             state.mode = "snapshot";
             state.lastUpgradeAttempt = Date.now();
+            diagLog("warn", `${camId} MJPEG stream fell back to snapshot polling (${frameBase})`);
             loadSnapshotOnce();
             state.snapshotTimer = setInterval(() => {
                 if (Date.now() - state.lastUpgradeAttempt >= 15000) {
@@ -357,11 +362,15 @@ function initVideoFeeds() {
 
         img.addEventListener("load", () => {
             clearTimers();
+            const firstLoad = !wrap.classList.contains("is-loaded");
             wrap.classList.add("is-loaded");
             if (state.mode === "mjpeg") {
                 state.mjpegLoaded = true;
                 state.errorCount = 0;
                 stopSnapshotLoop();
+            }
+            if (firstLoad) {
+                diagLog("info", `${camId} feed connected (${state.mode}, ${img.naturalWidth}x${img.naturalHeight})`);
             }
         });
 
@@ -369,6 +378,7 @@ function initVideoFeeds() {
             if (state.mode === "snapshot") {
                 return;
             }
+            diagLog("warn", `${camId} MJPEG stream error (attempt ${state.errorCount + 1})`);
             handleFailure();
         });
 
@@ -615,8 +625,12 @@ async function fetchJsonWithStatus(url, options = {}, timeoutMs = 25000) {
         let data = null;
         try {
             data = await resp.json();
-        } catch (_) {
+        } catch (parseErr) {
+            diagLog("warn", `Failed to parse JSON from ${targetUrl} (HTTP ${resp.status})`, parseErr);
             data = null;
+        }
+        if (!resp.ok) {
+            diagLog("warn", `API error from ${targetUrl}: HTTP ${resp.status}`, data);
         }
         return { ok: resp.ok, status: resp.status, data };
     } finally {
@@ -692,6 +706,25 @@ async function refreshAnalytics() {
     }
 
     const cameras = data.cameras || {};
+    const primaryTs = cameras[CAMERA_IDS[0]] && cameras[CAMERA_IDS[0]].timestamp
+        ? String(cameras[CAMERA_IDS[0]].timestamp)
+        : null;
+    if (primaryTs) {
+        if (primaryTs === lastAnalyticsSnapshotTs) {
+            stagnantSnapshotPolls += 1;
+            if (stagnantSnapshotPolls === 4 && !stagnationWarned) {
+                stagnationWarned = true;
+                diagLog(
+                    "warn",
+                    `Backend analytics timestamp has remained unchanged (${primaryTs}) across ${stagnantSnapshotPolls} consecutive polls; backend simulation worker may be stalled.`
+                );
+            }
+        } else {
+            lastAnalyticsSnapshotTs = primaryTs;
+            stagnantSnapshotPolls = 0;
+            stagnationWarned = false;
+        }
+    }
     const simConds = [];
     const breakdownParts = [];
 
@@ -955,8 +988,33 @@ async function refreshHealth() {
 }
 
 let refreshLoopTimer = null;
+let initialSyncLogged = false;
+let lastAnalyticsSnapshotTs = null;
+let stagnantSnapshotPolls = 0;
+let stagnationWarned = false;
+
+function diagLog(level, message, detail) {
+    const fn = typeof console !== "undefined" && typeof console[level] === "function"
+        ? console[level].bind(console)
+        : null;
+    if (!fn) return;
+    if (detail !== undefined) {
+        fn(`[CityVision] ${message}`, detail);
+    } else {
+        fn(`[CityVision] ${message}`);
+    }
+}
+
+function runInitStep(name, fn) {
+    try {
+        fn();
+    } catch (err) {
+        diagLog("error", `Initialization step "${name}" failed:`, err);
+    }
+}
 
 async function refreshDashboard() {
+    const taskNames = ["analytics", "history", "alerts", "health"];
     const results = await Promise.allSettled([
         refreshAnalytics(),
         refreshHistory(),
@@ -964,8 +1022,25 @@ async function refreshDashboard() {
         refreshHealth(),
     ]);
 
+    results.forEach((res, idx) => {
+        if (res.status === "rejected") {
+            diagLog("error", `Polling step "${taskNames[idx]}" failed:`, res.reason);
+        }
+    });
+
     const anyOk = results.some((r) => r.status === "fulfilled");
     const healthOk = results[3] && results[3].status === "fulfilled";
+
+    if (anyOk && !initialSyncLogged) {
+        initialSyncLogged = true;
+        diagLog("info", "Initial telemetry sync succeeded", {
+            apiBase: API_BASE || "(same-origin)",
+            analyticsOk: results[0].status === "fulfilled",
+            historyOk: results[1].status === "fulfilled",
+            alertsOk: results[2].status === "fulfilled",
+            healthOk,
+        });
+    }
 
     setStatusBadge(anyOk);
     if (healthOk) {
@@ -984,8 +1059,13 @@ async function scheduleDashboardLoop() {
         clearTimeout(refreshLoopTimer);
         refreshLoopTimer = null;
     }
-    await refreshDashboard();
-    refreshLoopTimer = setTimeout(scheduleDashboardLoop, 1500);
+    try {
+        await refreshDashboard();
+    } catch (err) {
+        diagLog("error", "Unexpected dashboard refresh error:", err);
+    } finally {
+        refreshLoopTimer = setTimeout(scheduleDashboardLoop, 1500);
+    }
 }
 
 function bindConditionControls() {
@@ -1273,13 +1353,24 @@ function bindVehicleSearchControls() {
     });
 }
 
-document.addEventListener("DOMContentLoaded", () => {
-    initClock();
-    initSidebarNavigation();
-    initFullscreenButtons();
-    initVideoFeeds();
-    initCharts();
-    bindConditionControls();
-    bindVehicleSearchControls();
-    scheduleDashboardLoop();
-});
+function initDashboard() {
+    diagLog("info", "Initializing dashboard", {
+        apiBase: API_BASE || "(same-origin)",
+        fetchType: typeof window !== "undefined" ? typeof window.fetch : typeof fetch,
+        chartLoaded: typeof Chart !== "undefined",
+    });
+    runInitStep("clock", initClock);
+    runInitStep("sidebar", initSidebarNavigation);
+    runInitStep("fullscreen", initFullscreenButtons);
+    runInitStep("videoFeeds", initVideoFeeds);
+    runInitStep("charts", initCharts);
+    runInitStep("conditionControls", bindConditionControls);
+    runInitStep("vehicleSearch", bindVehicleSearchControls);
+    runInitStep("pollingLoop", scheduleDashboardLoop);
+}
+
+if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", initDashboard);
+} else {
+    initDashboard();
+}

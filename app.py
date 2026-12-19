@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import math
 import os
 import re
@@ -23,6 +24,7 @@ from vision.anpr import ANPRPipeline, ANPRProcessor
 from vision.tracker import MultiCameraVision
 
 _PLATE_INPUT_RE = re.compile(r"^[A-Za-z0-9\s\-_.]+$")
+_LOGGER = logging.getLogger(__name__)
 
 
 def _validate_plate_input(raw_plate: Any) -> tuple[Optional[str], Optional[str]]:
@@ -96,6 +98,7 @@ class CityVisionService:
 
         self._anpr_rescan_frames = max(1, int(anpr_rescan_frames))
         self._tick_count = 0
+        self._last_tick_timestamp: Optional[str] = None
         self._last_scanned_tick: dict[tuple[str, str], int] = {}
         self._latest_jpegs: dict[str, bytes] = {}
         self._latest_analytics: dict[str, dict[str, Any]] = {}
@@ -108,10 +111,19 @@ class CityVisionService:
         self._should_run = False
         self._interval_seconds = 0.09
         self._thread: Optional[threading.Thread] = None
+        self._worker_stop_event: Optional[threading.Event] = None
 
         # Only run initial tick eagerly when no background worker will run it (e.g., tests/serverless).
         if run_initial_step:
             self.step_once(run_anpr=False)
+
+    def get_worker_diagnostics(self) -> dict[str, Any]:
+        """Return thread-safe worker heartbeat metadata for health checks."""
+        with self._state_lock:
+            return {
+                "tick_count": self._tick_count,
+                "last_tick_timestamp": self._last_tick_timestamp,
+            }
 
     @property
     def is_running(self) -> bool:
@@ -132,16 +144,19 @@ class CityVisionService:
 
     def _spawn_worker_thread(self) -> None:
         interval_seconds = self._interval_seconds
+        worker_stop = threading.Event()
+        self._worker_stop_event = worker_stop
 
         def _worker() -> None:
-            while self._running:
+            current = threading.current_thread()
+            while self._running and not worker_stop.is_set() and self._thread is current:
                 try:
                     # Keep the very first tick fast (skip EasyOCR init) so frames/analytics appear immediately.
                     self.step_once(run_anpr=self._tick_count > 0)
                 except Exception:
-                    # Keep worker resilient if a transient frame issue occurs.
-                    pass
-                time.sleep(interval_seconds)
+                    # Keep worker resilient if a transient frame issue occurs, while logging diagnostics.
+                    _LOGGER.exception("CityVisionWorker tick failed")
+                worker_stop.wait(interval_seconds)
 
         self._thread = threading.Thread(
             target=_worker,
@@ -181,6 +196,8 @@ class CityVisionService:
         with self._worker_lock:
             self._should_run = False
             self._running = False
+            if self._worker_stop_event is not None:
+                self._worker_stop_event.set()
             thread = self._thread
             self._thread = None
         if thread is not None and thread.is_alive():
@@ -256,6 +273,9 @@ class CityVisionService:
             with self._state_lock:
                 self._latest_jpegs.update(new_jpegs)
                 self._latest_analytics.update(new_analytics)
+                first_cam_snap = next(iter(new_analytics.values()), None)
+                if first_cam_snap is not None:
+                    self._last_tick_timestamp = first_cam_snap.get("timestamp")
                 for plate_item in new_plates:
                     self._recent_plates.appendleft(plate_item)
 
@@ -449,10 +469,13 @@ def create_app(
 
     @app.route("/api/health")
     def health() -> Response:
+        diag = service.get_worker_diagnostics()
         return jsonify(
             {
                 "status": "ok",
                 "worker_running": service.is_running,
+                "tick_count": diag["tick_count"],
+                "last_tick_timestamp": diag["last_tick_timestamp"],
                 "cameras": list(config.CAMERAS.keys()),
                 "data_source": "SYNTHETIC_SIMULATION",
             }

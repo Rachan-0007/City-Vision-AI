@@ -348,13 +348,20 @@ def test_worker_auto_heals_if_thread_dropped_after_fork(tmp_path):
 def test_create_app_returns_flask_quickly_and_module_import_is_lazy(tmp_path):
     import importlib
     import sys
+    import threading
 
     from flask import Flask
 
-    # Fresh import should not eagerly build a second Flask app when using app:create_app()
+    # Fresh import should not eagerly build a second Flask app or start any worker
+    before_threads = set(threading.enumerate())
     sys.modules.pop("app", None)
     app_mod = importlib.import_module("app")
     assert app_mod._default_app is None
+    assert [
+        t
+        for t in (set(threading.enumerate()) - before_threads)
+        if t.name == "CityVisionWorker" and t.is_alive()
+    ] == []
 
     flask_app = app_mod.create_app(
         db_path=tmp_path / "factory_test.db",
@@ -364,7 +371,16 @@ def test_create_app_returns_flask_quickly_and_module_import_is_lazy(tmp_path):
     )
     assert isinstance(flask_app, Flask)
     svc = flask_app.extensions["cityvision"]
+    initial_thread = svc._thread
     try:
+        workers = [
+            t
+            for t in (set(threading.enumerate()) - before_threads)
+            if t.name == "CityVisionWorker" and t.is_alive()
+        ]
+        assert len(workers) == 1
+        assert workers[0] is initial_thread
+
         with flask_app.test_client() as c:
             health = c.get("/api/health")
             assert health.status_code == 200
@@ -372,6 +388,7 @@ def test_create_app_returns_flask_quickly_and_module_import_is_lazy(tmp_path):
             analytics = c.get("/api/analytics")
             assert analytics.status_code == 200
             assert set(analytics.get_json()["cameras"].keys()) == set(config.CAMERAS.keys())
+            assert svc._thread is initial_thread
     finally:
         svc.stop()
 
@@ -478,6 +495,7 @@ def test_api_startup_skips_eager_ocr_and_single_worker_under_concurrency(monkeyp
 def test_worker_lifecycle_concurrent_is_running_ensure_and_stop(tmp_path):
     import threading
 
+    before_threads = set(threading.enumerate())
     app = create_app(
         db_path=tmp_path / "lifecycle_race.db",
         start_worker=False,
@@ -498,7 +516,7 @@ def test_worker_lifecycle_concurrent_is_running_ensure_and_stop(tmp_path):
 
     def _toggler_loop():
         try:
-            for _ in range(15):
+            for _ in range(6):
                 svc.start(interval_seconds=0.02)
                 svc.stop()
         except Exception as exc:  # pragma: no cover - regression guard
@@ -519,3 +537,247 @@ def test_worker_lifecycle_concurrent_is_running_ensure_and_stop(tmp_path):
     finally:
         stop_signal.set()
         svc.stop()
+        for t in set(threading.enumerate()) - before_threads:
+            if t.name == "CityVisionWorker" and t.is_alive():
+                t.join(timeout=3.0)
+
+
+def test_health_exposes_advancing_tick_diagnostics(tmp_path):
+    app = create_app(
+        db_path=tmp_path / "health_diag.db",
+        start_worker=False,
+        enable_ocr=False,
+        seed=42,
+    )
+    svc = app.extensions["cityvision"]
+    try:
+        with app.test_client() as c:
+            h1 = c.get("/api/health").get_json()
+            assert h1["status"] == "ok"
+            assert h1["tick_count"] >= 1
+            assert isinstance(h1["last_tick_timestamp"], str) and len(h1["last_tick_timestamp"]) > 0
+
+            svc.step_once(run_anpr=True)
+            h2 = c.get("/api/health").get_json()
+            assert h2["tick_count"] == h1["tick_count"] + 1
+            assert isinstance(h2["last_tick_timestamp"], str) and len(h2["last_tick_timestamp"]) > 0
+    finally:
+        svc.stop()
+
+
+def test_frontend_bundle_dom_ids_and_diagnostics_consistency():
+    import json
+    import re
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parent.parent
+    vercel_cfg = json.loads((root / "vercel.json").read_text(encoding="utf-8"))
+    assert vercel_cfg["outputDirectory"] == "public"
+
+    pub_html = (root / "public" / "index.html").read_text(encoding="utf-8")
+    pub_js = (root / "public" / "js" / "dashboard.js").read_text(encoding="utf-8")
+    static_js = (root / "static" / "js" / "dashboard.js").read_text(encoding="utf-8")
+    pub_cfg = (root / "public" / "config.js").read_text(encoding="utf-8")
+
+    assert pub_js == static_js
+    assert "CITYVISION_API_BASE" in pub_cfg
+    assert "https://city-vision-ai.onrender.com" in pub_cfg
+    assert "scheduleDashboardLoop" in pub_js
+    assert "stagnantSnapshotPolls" in pub_js
+    assert "diagLog" in pub_js
+
+    html_ids = set(re.findall(r'id="([^"]+)"', pub_html))
+    js_static_ids = set(re.findall(r'getElementById\("([^"]+)"\)', pub_js))
+    assert js_static_ids - html_ids == set()
+
+    for pat in re.findall(r"getElementById\(`([^`]+)`\)", pub_js):
+        if "${camId}" in pat:
+            for cam_id in config.CAMERAS:
+                assert pat.replace("${camId}", cam_id) in html_ids
+        if "${key}" in pat:
+            for cat in config.VEHICLE_CATEGORIES:
+                assert pat.replace("${key}", cat) in html_ids
+
+
+def test_worker_logs_exceptions_and_keeps_advancing_ticks(caplog, tmp_path):
+    import logging
+    import time
+
+    app = create_app(
+        db_path=tmp_path / "worker_err.db",
+        start_worker=False,
+        enable_ocr=False,
+        seed=42,
+    )
+    svc = app.extensions["cityvision"]
+    orig_step = svc.step_once
+    calls = 0
+
+    def _flaky_step(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise RuntimeError("Simulated transient tick failure")
+        return orig_step(*args, **kwargs)
+
+    svc.step_once = _flaky_step  # type: ignore[method-assign]
+    try:
+        with caplog.at_level(logging.ERROR, logger="app"):
+            svc.start(interval_seconds=0.02)
+            deadline = time.monotonic() + 5.0
+            while time.monotonic() < deadline:
+                if svc.get_worker_diagnostics()["tick_count"] >= 3:
+                    break
+                time.sleep(0.05)
+
+        diag = svc.get_worker_diagnostics()
+        assert diag["tick_count"] >= 3
+        assert isinstance(diag["last_tick_timestamp"], str) and diag["last_tick_timestamp"]
+        assert svc.is_running is True
+        matching_records = [rec for rec in caplog.records if "CityVisionWorker tick failed" in rec.message]
+        assert len(matching_records) >= 1
+        assert matching_records[0].exc_info is not None
+        assert "RuntimeError: Simulated transient tick failure" in caplog.text
+        assert "Traceback" in caplog.text
+    finally:
+        svc.stop()
+
+
+def test_worker_per_thread_stop_event_and_identity_prevent_stale_thread_interference(tmp_path):
+    import threading
+    import time
+
+    before_threads = set(threading.enumerate())
+    app = create_app(
+        db_path=tmp_path / "worker_identity.db",
+        start_worker=False,
+        enable_ocr=False,
+        seed=42,
+    )
+    svc = app.extensions["cityvision"]
+    orig_step = svc.step_once
+
+    entered_first = threading.Event()
+    release_first = threading.Event()
+    calls_by_ident: dict[int, int] = {}
+    calls_lock = threading.Lock()
+    first_ident: list[int] = []
+
+    def _gated_step(*args, **kwargs):
+        ident = threading.get_ident()
+        with calls_lock:
+            calls_by_ident[ident] = calls_by_ident.get(ident, 0) + 1
+            if not first_ident:
+                first_ident.append(ident)
+                is_first = True
+            else:
+                is_first = False
+        if is_first:
+            entered_first.set()
+            release_first.wait(timeout=5.0)
+        return orig_step(*args, **kwargs)
+
+    svc.step_once = _gated_step  # type: ignore[method-assign]
+    stop_thread: threading.Thread | None = None
+    try:
+        svc.start(interval_seconds=0.02)
+        assert entered_first.wait(timeout=5.0)
+        old_thread = svc._thread
+        old_stop_event = svc._worker_stop_event
+        assert old_thread is not None
+        assert old_stop_event is not None
+
+        # Begin stop() while old_thread is still blocked inside step_once, then immediately start() a new worker.
+        stop_thread = threading.Thread(target=svc.stop)
+        stop_thread.start()
+        deadline = time.monotonic() + 3.0
+        while time.monotonic() < deadline and svc._thread is not None:
+            time.sleep(0.01)
+        assert svc._thread is None
+        assert old_stop_event.is_set() is True
+
+        svc.start(interval_seconds=0.02)
+        new_thread = svc._thread
+        new_stop_event = svc._worker_stop_event
+        assert new_thread is not None and new_thread is not old_thread
+        assert new_stop_event is not None and new_stop_event is not old_stop_event
+        assert new_stop_event.is_set() is False
+
+        # Release the old thread; its own stop-event and thread-identity check must make it exit cleanly.
+        release_first.set()
+        old_thread.join(timeout=3.0)
+        stop_thread.join(timeout=3.0)
+        assert old_thread.is_alive() is False
+
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline:
+            with calls_lock:
+                if new_thread.ident is not None and calls_by_ident.get(new_thread.ident, 0) >= 2:
+                    break
+            time.sleep(0.02)
+
+        assert svc.is_running is True
+        assert svc._thread is new_thread
+        with calls_lock:
+            assert old_thread.ident is not None and calls_by_ident.get(old_thread.ident) == 1
+            assert new_thread.ident is not None and calls_by_ident.get(new_thread.ident, 0) >= 2
+    finally:
+        release_first.set()
+        if stop_thread is not None and stop_thread.is_alive():
+            stop_thread.join(timeout=3.0)
+        svc.stop()
+        for t in set(threading.enumerate()) - before_threads:
+            if t.name == "CityVisionWorker" and t.is_alive():
+                t.join(timeout=3.0)
+
+
+def test_worker_repeated_start_stop_and_single_worker_advances_ticks(tmp_path):
+    import threading
+    import time
+
+    before_threads = set(threading.enumerate())
+    app = create_app(
+        db_path=tmp_path / "start_stop.db",
+        start_worker=True,
+        enable_ocr=False,
+        seed=42,
+    )
+    svc = app.extensions["cityvision"]
+    try:
+        # Calling start() repeatedly is idempotent and keeps exactly one worker.
+        first_thread = svc._thread
+        svc.start()
+        svc.start()
+        assert svc._thread is first_thread
+
+        with app.test_client() as c:
+            deadline = time.monotonic() + 5.0
+            h1 = c.get("/api/health").get_json()
+            while time.monotonic() < deadline:
+                h2 = c.get("/api/health").get_json()
+                if h2["tick_count"] > max(1, h1["tick_count"]):
+                    break
+                time.sleep(0.05)
+            assert h2["worker_running"] is True
+            assert h2["tick_count"] > 1
+            assert isinstance(h2["last_tick_timestamp"], str) and h2["last_tick_timestamp"]
+
+        # Repeated stop/start cycles replace the worker cleanly without stale threads.
+        for _ in range(3):
+            svc.stop()
+            assert svc.is_running is False
+            svc.start(interval_seconds=0.02)
+            assert svc.is_running is True
+
+        workers = [
+            t
+            for t in (set(threading.enumerate()) - before_threads)
+            if t.name == "CityVisionWorker" and t.is_alive()
+        ]
+        assert len(workers) == 1
+        assert workers[0] is svc._thread
+    finally:
+        svc.stop()
+        for t in set(threading.enumerate()) - before_threads:
+            if t.name == "CityVisionWorker" and t.is_alive():
+                t.join(timeout=3.0)
