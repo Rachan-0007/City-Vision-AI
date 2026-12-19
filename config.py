@@ -3,12 +3,55 @@
 import os
 import tempfile
 from pathlib import Path
+from typing import Optional
 
 # Base project directory
 BASE_DIR = Path(__file__).resolve().parent
 
-# Serverless / Vercel runtime detection (deployment directory is read-only; /tmp is writable)
-IS_VERCEL = bool(os.environ.get("VERCEL") or os.environ.get("VERCEL_ENV"))
+
+def _parse_optional_bool(raw_value: Optional[str]) -> Optional[bool]:
+    """Parse an optional boolean environment variable string."""
+    if raw_value is None:
+        return None
+    val = raw_value.strip().lower()
+    if not val:
+        return None
+    if val in ("1", "true", "yes", "on"):
+        return True
+    if val in ("0", "false", "no", "off"):
+        return False
+    return None
+
+
+def is_vercel_env() -> bool:
+    """Return True when running in a Vercel serverless environment."""
+    return bool(os.environ.get("VERCEL") or os.environ.get("VERCEL_ENV"))
+
+
+def is_render_env() -> bool:
+    """Return True when running in a Render deployment environment."""
+    if _parse_optional_bool(os.environ.get("RENDER")) is True:
+        return True
+    return bool(os.environ.get("RENDER_SERVICE_ID") or os.environ.get("RENDER_EXTERNAL_URL"))
+
+
+def is_ocr_enabled() -> bool:
+    """Return whether EasyOCR should be enabled for the current environment.
+
+    Respects explicit ``CITYVISION_ENABLE_OCR`` overrides first; otherwise disables
+    EasyOCR on serverless/PaaS hosts (Vercel, Render) where ephemeral storage and
+    memory limits make runtime model downloads unsafe, while preserving local OCR.
+    """
+    explicit = _parse_optional_bool(os.environ.get("CITYVISION_ENABLE_OCR"))
+    if explicit is not None:
+        return explicit
+    return not (is_vercel_env() or is_render_env())
+
+
+# Serverless / PaaS runtime detection (evaluated at import time and via helpers above)
+IS_VERCEL = is_vercel_env()
+IS_RENDER = is_render_env()
+ENABLE_OCR = is_ocr_enabled()
 
 # Production origins and CORS allowlist
 VERCEL_PRODUCTION_ORIGIN = "https://city-vision-ai-two.vercel.app"

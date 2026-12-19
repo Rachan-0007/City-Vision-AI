@@ -374,3 +374,148 @@ def test_create_app_returns_flask_quickly_and_module_import_is_lazy(tmp_path):
             assert set(analytics.get_json()["cameras"].keys()) == set(config.CAMERAS.keys())
     finally:
         svc.stop()
+
+
+def test_render_env_disables_ocr_while_preserving_local_and_override(monkeypatch, tmp_path):
+    for key in ("RENDER", "RENDER_SERVICE_ID", "RENDER_EXTERNAL_URL", "VERCEL", "VERCEL_ENV", "CITYVISION_ENABLE_OCR"):
+        monkeypatch.delenv(key, raising=False)
+    assert config.is_render_env() is False
+    assert config.is_ocr_enabled() is True
+
+    monkeypatch.setenv("RENDER", "true")
+    assert config.is_render_env() is True
+    assert config.is_ocr_enabled() is False
+
+    app = create_app(db_path=tmp_path / "render_env.db", start_worker=True, seed=42)
+    svc = app.extensions["cityvision"]
+    try:
+        assert svc.anpr_processor.enable_ocr is False
+        assert svc.anpr_processor.ocr_initialized is False
+        svc.step_once(run_anpr=True, max_anpr_per_tick=4)
+        assert svc.anpr_processor.ocr_initialized is False
+
+        with app.test_client() as c:
+            assert c.get("/api/health").status_code == 200
+            assert c.get("/api/alerts").status_code == 200
+            assert c.get("/api/history").status_code == 200
+            analytics = c.get("/api/analytics")
+            assert analytics.status_code == 200
+            assert analytics.get_json()["ocr_enabled"] is False
+            frame = c.get("/api/frame/CAM-01")
+            assert frame.status_code == 200
+            assert frame.data.startswith(b"\xff\xd8")
+    finally:
+        svc.stop()
+
+    monkeypatch.setenv("CITYVISION_ENABLE_OCR", "true")
+    assert config.is_ocr_enabled() is True
+
+    monkeypatch.delenv("RENDER", raising=False)
+    monkeypatch.setenv("CITYVISION_ENABLE_OCR", "false")
+    assert config.is_ocr_enabled() is False
+
+
+def test_api_startup_skips_eager_ocr_and_single_worker_under_concurrency(monkeypatch, tmp_path):
+    import threading
+    import vision.anpr as anpr_mod
+
+    load_calls = 0
+
+    def _tracking_load():
+        nonlocal load_calls
+        load_calls += 1
+        return None
+
+    monkeypatch.setattr(anpr_mod, "_load_easyocr", _tracking_load)
+    monkeypatch.setattr(anpr_mod, "_has_easyocr_package", lambda: True)
+
+    app = create_app(
+        db_path=tmp_path / "lazy_startup.db",
+        start_worker=False,
+        enable_ocr=True,
+        seed=42,
+    )
+    svc = app.extensions["cityvision"]
+    try:
+        assert load_calls == 0
+        assert svc.anpr_processor.ocr_initialized is False
+
+        with app.test_client() as c:
+            assert c.get("/api/health").status_code == 200
+            assert c.get("/api/alerts").status_code == 200
+            assert c.get("/api/history").status_code == 200
+            analytics = c.get("/api/analytics")
+            assert analytics.status_code == 200
+            assert analytics.get_json()["ocr_enabled"] is True
+            assert c.get("/api/frame/CAM-01").status_code == 200
+
+        # Core startup & read endpoints must not trigger EasyOCR model loading.
+        assert load_calls == 0
+        assert svc.anpr_processor.ocr_initialized is False
+
+        # Concurrent ensure_worker_alive() calls must spawn only one background worker thread.
+        svc._should_run = True
+        svc._running = True
+        svc._thread = None
+        barrier = threading.Barrier(6)
+
+        def _heal():
+            barrier.wait()
+            svc.ensure_worker_alive()
+
+        threads = [threading.Thread(target=_heal) for _ in range(6)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=5.0)
+
+        worker_threads = [t for t in threading.enumerate() if t.name == "CityVisionWorker" and t.is_alive()]
+        assert len(worker_threads) == 1
+    finally:
+        svc.stop()
+
+
+def test_worker_lifecycle_concurrent_is_running_ensure_and_stop(tmp_path):
+    import threading
+
+    app = create_app(
+        db_path=tmp_path / "lifecycle_race.db",
+        start_worker=False,
+        enable_ocr=False,
+        seed=42,
+    )
+    svc = app.extensions["cityvision"]
+    errors: list[Exception] = []
+    stop_signal = threading.Event()
+
+    def _reader_loop():
+        try:
+            while not stop_signal.is_set():
+                _ = svc.is_running
+                svc.ensure_worker_alive()
+        except Exception as exc:  # pragma: no cover - regression guard
+            errors.append(exc)
+
+    def _toggler_loop():
+        try:
+            for _ in range(15):
+                svc.start(interval_seconds=0.02)
+                svc.stop()
+        except Exception as exc:  # pragma: no cover - regression guard
+            errors.append(exc)
+
+    readers = [threading.Thread(target=_reader_loop) for _ in range(4)]
+    togglers = [threading.Thread(target=_toggler_loop) for _ in range(2)]
+    try:
+        for t in readers + togglers:
+            t.start()
+        for t in togglers:
+            t.join(timeout=10.0)
+        stop_signal.set()
+        for t in readers:
+            t.join(timeout=5.0)
+        assert errors == []
+        assert svc.is_running is False
+    finally:
+        stop_signal.set()
+        svc.stop()

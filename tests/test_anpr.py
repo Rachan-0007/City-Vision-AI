@@ -226,3 +226,118 @@ def test_anpr_pipeline_ground_truth_prevents_heuristic_type_drift(tmp_path):
     assert search["vehicle_type"] == "car"
     assert [s["track_id"] for s in search["sightings"]] == ["TRACK-0010", "TRACK-0022"]
     assert all(s["vehicle_type"] == "car" for s in search["sightings"])
+
+
+def test_lazy_ocr_initialization_and_empty_crop_skips_reader(monkeypatch):
+    import vision.anpr as anpr_mod
+
+    reader_inits = 0
+
+    class _FakeReader:
+        def readtext(self, img, allowlist=None):
+            return [([[0, 0], [10, 0], [10, 10], [0, 10]], "KA 01 AB 1042", 0.91)]
+
+    class _FakeEasyOCRModule:
+        @staticmethod
+        def Reader(langs, gpu=False, verbose=False):
+            nonlocal reader_inits
+            reader_inits += 1
+            return _FakeReader()
+
+    monkeypatch.setattr(anpr_mod, "_load_easyocr", lambda: _FakeEasyOCRModule)
+    monkeypatch.setattr(anpr_mod, "_has_easyocr_package", lambda: True)
+
+    anpr = ANPRProcessor(enable_ocr=True, allow_synthetic_fallback=True)
+    # Instantiation and capability checks must not initialize the OCR reader.
+    assert anpr.ocr_available is True
+    assert anpr.ocr_initialized is False
+    assert reader_inits == 0
+
+    # Empty crop falls back without initializing EasyOCR.
+    empty_res = anpr.recognize_plate(np.zeros((0, 0, 3), dtype=np.uint8), simulated_plate="KA 01 AB 1042")
+    assert empty_res["status"] == "SIMULATED_FALLBACK"
+    assert anpr.ocr_initialized is False
+    assert reader_inits == 0
+
+    # Valid crop lazily initializes the reader once and reuses it.
+    crop = np.full((32, 120, 3), 240, dtype=np.uint8)
+    res1 = anpr.recognize_plate(crop)
+    res2 = anpr.recognize_plate(crop)
+    assert res1["status"] == "RECOGNIZED"
+    assert res2["status"] == "RECOGNIZED"
+    assert anpr.ocr_initialized is True
+    assert reader_inits == 1
+
+
+def test_thread_safe_single_ocr_initialization(monkeypatch):
+    import threading
+    import time
+
+    import vision.anpr as anpr_mod
+
+    init_lock = threading.Lock()
+    reader_inits = 0
+
+    class _FakeReader:
+        def readtext(self, img, allowlist=None):
+            return [([[0, 0], [10, 0], [10, 10], [0, 10]], "KA 09 ZZ 1111", 0.95)]
+
+    class _SlowEasyOCRModule:
+        @staticmethod
+        def Reader(langs, gpu=False, verbose=False):
+            nonlocal reader_inits
+            time.sleep(0.05)
+            with init_lock:
+                reader_inits += 1
+            return _FakeReader()
+
+    monkeypatch.setattr(anpr_mod, "_load_easyocr", lambda: _SlowEasyOCRModule)
+
+    anpr = ANPRProcessor(enable_ocr=True, allow_synthetic_fallback=True)
+    crop = np.full((32, 120, 3), 240, dtype=np.uint8)
+    barrier = threading.Barrier(8)
+    results = []
+    results_lock = threading.Lock()
+
+    def _worker():
+        barrier.wait()
+        res = anpr.recognize_plate(crop)
+        with results_lock:
+            results.append(res)
+
+    threads = [threading.Thread(target=_worker) for _ in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=5.0)
+
+    assert len(results) == 8
+    assert all(r["plate_number"] == "KA 09 ZZ 1111" for r in results)
+    assert reader_inits == 1
+
+
+def test_ocr_init_failure_falls_back_without_retrying(monkeypatch):
+    import vision.anpr as anpr_mod
+
+    reader_attempts = 0
+
+    class _FailingEasyOCRModule:
+        @staticmethod
+        def Reader(langs, gpu=False, verbose=False):
+            nonlocal reader_attempts
+            reader_attempts += 1
+            raise RuntimeError("Simulated model download failure")
+
+    monkeypatch.setattr(anpr_mod, "_load_easyocr", lambda: _FailingEasyOCRModule)
+
+    anpr = ANPRProcessor(enable_ocr=True, allow_synthetic_fallback=True)
+    crop = np.full((32, 120, 3), 240, dtype=np.uint8)
+
+    r1 = anpr.recognize_plate(crop, simulated_plate="KA 01 AB 1042")
+    r2 = anpr.recognize_plate(crop, simulated_plate="KA 01 AB 1042")
+
+    assert r1["status"] == "SIMULATED_FALLBACK"
+    assert r1["recognition_method"] == "synthetic_fallback"
+    assert r2["status"] == "SIMULATED_FALLBACK"
+    assert anpr.ocr_available is False
+    assert reader_attempts == 1

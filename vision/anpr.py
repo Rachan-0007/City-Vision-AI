@@ -8,6 +8,7 @@ or OCR is disabled/unavailable.
 from __future__ import annotations
 
 import importlib.util
+import threading
 import time
 from typing import Any, Optional
 
@@ -20,6 +21,7 @@ from simulator.plate_generator import normalize_plate, validate_plate
 
 _easyocr_module: Optional[Any] = None
 _easyocr_import_failed = False
+_easyocr_lock = threading.Lock()
 
 
 def _has_easyocr_package() -> bool:
@@ -39,14 +41,19 @@ def _load_easyocr() -> Optional[Any]:
         return None
     if _easyocr_module is not None:
         return _easyocr_module
-    try:
-        import easyocr  # type: ignore
+    with _easyocr_lock:
+        if _easyocr_import_failed:
+            return None
+        if _easyocr_module is not None:
+            return _easyocr_module
+        try:
+            import easyocr  # type: ignore
 
-        _easyocr_module = easyocr
-        return _easyocr_module
-    except Exception:
-        _easyocr_import_failed = True
-        return None
+            _easyocr_module = easyocr
+            return _easyocr_module
+        except Exception:
+            _easyocr_import_failed = True
+            return None
 
 
 def preprocess_plate_image(plate_crop: np.ndarray, scale: int = 3) -> np.ndarray:
@@ -108,6 +115,12 @@ class ANPRProcessor:
         self.allow_synthetic_fallback = allow_synthetic_fallback
         self._reader = reader
         self._ocr_init_failed = False
+        self._reader_lock = threading.Lock()
+
+    @property
+    def ocr_initialized(self) -> bool:
+        """Return True once an OCR reader instance has been created."""
+        return self._reader is not None
 
     @property
     def ocr_available(self) -> bool:
@@ -119,15 +132,21 @@ class ANPRProcessor:
             return None
         if self._reader is not None:
             return self._reader
-        easyocr_mod = _load_easyocr()
-        if easyocr_mod is None:
-            return None
-        try:
-            self._reader = easyocr_mod.Reader(["en"], gpu=False, verbose=False)
-            return self._reader
-        except Exception:
-            self._ocr_init_failed = True
-            return None
+        with self._reader_lock:
+            if not self.enable_ocr or self._ocr_init_failed:
+                return None
+            if self._reader is not None:
+                return self._reader
+            easyocr_mod = _load_easyocr()
+            if easyocr_mod is None:
+                self._ocr_init_failed = True
+                return None
+            try:
+                self._reader = easyocr_mod.Reader(["en"], gpu=False, verbose=False)
+                return self._reader
+            except Exception:
+                self._ocr_init_failed = True
+                return None
 
     def recognize_plate(
         self,

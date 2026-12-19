@@ -73,17 +73,18 @@ class CityVisionService:
         self,
         db_path: Optional[Path | str] = None,
         seed: Optional[int] = None,
-        enable_ocr: bool = True,
+        enable_ocr: Optional[bool] = None,
         anpr_rescan_frames: int = 20,
         sighting_cooldown_seconds: Optional[float] = None,
         run_initial_step: bool = True,
     ) -> None:
+        resolved_enable_ocr = config.is_ocr_enabled() if enable_ocr is None else bool(enable_ocr)
         self.db_manager = DatabaseManager(db_path=db_path)
         self.simulator = TrafficSimulator(seed=seed)
         self.vision = MultiCameraVision()
         self.analytics = TrafficAnalyticsEngine(history_limit=90)
         self.anpr_processor = ANPRProcessor(
-            enable_ocr=enable_ocr,
+            enable_ocr=resolved_enable_ocr,
             allow_synthetic_fallback=True,
         )
         self.anpr_pipeline = ANPRPipeline(
@@ -102,6 +103,7 @@ class CityVisionService:
 
         self._compute_lock = threading.RLock()
         self._state_lock = threading.Lock()
+        self._worker_lock = threading.Lock()
         self._running = False
         self._should_run = False
         self._interval_seconds = 0.09
@@ -113,7 +115,8 @@ class CityVisionService:
 
     @property
     def is_running(self) -> bool:
-        return bool(self._running and self._thread is not None and self._thread.is_alive())
+        thread = self._thread
+        return bool(self._running and thread is not None and thread.is_alive())
 
     def _has_initial_snapshot(self) -> bool:
         with self._state_lock:
@@ -151,27 +154,37 @@ class CityVisionService:
         """Restart the background worker thread if a process fork dropped it."""
         if not self._should_run:
             return
-        if self._thread is not None and self._thread.is_alive():
+        thread = self._thread
+        if thread is not None and thread.is_alive():
             return
-        self._running = True
-        self._spawn_worker_thread()
+        with self._worker_lock:
+            if not self._should_run:
+                return
+            thread = self._thread
+            if thread is not None and thread.is_alive():
+                return
+            self._running = True
+            self._spawn_worker_thread()
 
     def start(self, interval_seconds: float = 0.09) -> None:
         """Start the controlled background processing thread (idempotent)."""
-        self._interval_seconds = float(interval_seconds)
-        self._should_run = True
-        if self.is_running:
-            return
-        self._running = True
-        self._spawn_worker_thread()
+        with self._worker_lock:
+            self._interval_seconds = float(interval_seconds)
+            self._should_run = True
+            if self.is_running:
+                return
+            self._running = True
+            self._spawn_worker_thread()
 
     def stop(self) -> None:
         """Stop the background processing thread safely."""
-        self._should_run = False
-        self._running = False
-        if self._thread is not None and self._thread.is_alive():
-            self._thread.join(timeout=1.5)
-        self._thread = None
+        with self._worker_lock:
+            self._should_run = False
+            self._running = False
+            thread = self._thread
+            self._thread = None
+        if thread is not None and thread.is_alive():
+            thread.join(timeout=1.5)
 
     def step_once(self, run_anpr: bool = True, max_anpr_per_tick: int = 2) -> None:
         """Advance simulation and run vision, analytics, and ANPR once per camera."""
@@ -383,16 +396,17 @@ class CityVisionService:
 def create_app(
     db_path: Optional[Path | str] = None,
     start_worker: bool = True,
-    enable_ocr: bool = True,
+    enable_ocr: Optional[bool] = None,
     seed: Optional[int] = None,
 ) -> Flask:
     """Create and configure the CityVision AI Flask application."""
     app = Flask(__name__)
+    resolved_enable_ocr = config.is_ocr_enabled() if enable_ocr is None else bool(enable_ocr)
 
     service = CityVisionService(
         db_path=db_path,
         seed=seed,
-        enable_ocr=enable_ocr,
+        enable_ocr=resolved_enable_ocr,
         run_initial_step=not start_worker,
     )
     app.extensions["cityvision"] = service
@@ -627,8 +641,8 @@ def __getattr__(name: str) -> Any:
             with _default_app_lock:
                 if _default_app is None:
                     _default_app = create_app(
-                        start_worker=not config.IS_VERCEL,
-                        enable_ocr=not config.IS_VERCEL,
+                        start_worker=not config.is_vercel_env(),
+                        enable_ocr=config.is_ocr_enabled(),
                     )
         return _default_app
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
